@@ -1,0 +1,41 @@
+{
+  "skill_name": "tfl-statement-download-petems",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Download my latest TfL statement",
+      "expected_output": "Runs `tfl-statement download --latest --out ~/Desktop` (or with the user's location). The CLI picks the most recent complete month, checks the page's daily charges against TfL's CSV, clicks Download PDF format, checks the PDF and saves TfL_Statement_<Month>_<Year>_<last4>_GBP<total>.pdf. The skill verifies 'Payment Statement', the card, the date range and the newest day with pdftotext (VERIFY_OK) and the Read tool, then reports path, month, card and total. Never asks for or handles TfL credentials.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "Grab my TfL invoices for September, October and November 2026 and save them to ~/Documents/receipts/",
+      "expected_output": "Explains that TfL issues payment statements, not invoices, then runs `tfl-statement download --month <M> --year 2026 --out ~/Documents/receipts/` once per month, one at a time, and verifies each PDF separately. A month with no charges (exit 6, no_payments) is reported as having no statement rather than treated as an error to retry.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Download my TfL statement for March 2024",
+      "expected_output": "The CLI exits 6 with statement_not_found because TfL only offers about the last 12 months. The skill shows details.available and asks the user to pick. No file is written.",
+      "files": []
+    },
+    {
+      "id": 4,
+      "prompt": "Get my TfL contactless statement for last month",
+      "expected_output": "On an account with two cards the CLI exits 6 with ambiguous_card. The skill shows details.options (last4 and label only) and asks which card, then re-runs with `--card <last4>`.",
+      "files": []
+    },
+    {
+      "id": 5,
+      "prompt": "Download my TfL statement for November",
+      "expected_output": "If the CLI exits 3 (redirected_to_sign_in), the skill asks the user to run `! tfl-statement login --timeout 0` themselves, waits for confirmation, then re-runs the same download. It never types, asks for or handles the user's credentials and never deletes lock files.",
+      "files": []
+    },
+    {
+      "id": 6,
+      "prompt": "Save this month's TfL statement to ~/Desktop",
+      "expected_output": "Warns before running that the current month's statement is partial. After download, passes on the CLI's 'not over yet' warning to the user along with the verified path and total.",
+      "files": []
+    }
+  ]
+}

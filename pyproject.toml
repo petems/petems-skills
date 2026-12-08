@@ -10,6 +10,7 @@ members = [
     "skills/three-phone-bill-download-petems/three-bill",
     "skills/hyperoptic-bill-download-petems/hyperoptic-bill",
     "skills/peloton-invoice-download-petems/peloton-invoice",
+    "skills/tfl-statement-download-petems/tfl-statement",
 ]
 
 [tool.uv.sources]

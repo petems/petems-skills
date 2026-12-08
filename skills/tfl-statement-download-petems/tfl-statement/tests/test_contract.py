@@ -1,0 +1,320 @@
+"""The pure TfL contract: selects, day rows, CSV, download name, PDF text, filenames."""
+
+from __future__ import annotations
+
+import pytest
+from skill_browser.errors import (
+    ContractChangedError,
+    InvalidIdentifierError,
+    NotFoundError,
+    PdfInvalidError,
+)
+
+from tfl_statement import contract
+from tfl_statement.contract import Card, Day, DownloadName, Period
+
+CARD = "0123456789abcdef0123456789abcdef"
+CARD2 = "fedcba9876543210fedcba9876543210"
+NOV = Period(value="11|2026", month="November", year=2026, current=False)
+DEC = Period(value="12|2026", month="December", year=2026, current=True)
+
+PERIOD_OPTIONS = [
+    {"value": "7", "text": "Last 7 days only"},
+    {"value": "12|2026", "text": "This month"},
+    {"value": "11|2026", "text": "November 2026"},
+    {"value": "10|2026", "text": "October 2026"},
+    {"value": "12|2025", "text": "December 2025"},
+]
+
+CSV = (
+    "Date,Daily Charge (GBP)\r\n"
+    "09/11/2026,-15.50\r\n"
+    "13/11/2026,-15.50\r\n"
+    "27/11/2026,-2.20\r\n"
+)
+
+
+def card(cid=CARD, last4="4321"):
+    return Card(id=cid, last4=last4, label=f"ending in {last4}")
+
+
+# -- identifiers and urls ----------------------------------------------------
+
+
+def test_billing_and_csv_paths_are_built_from_guarded_parts():
+    assert contract.billing_path() == "/NewStatements/Billing"
+    assert contract.billing_path(CARD, "11|2026") == (
+        f"/NewStatements/Billing?CardDisplayId={CARD}&Period=11%7C2026"
+    )
+    assert contract.csv_path(CARD, "1|2026") == (
+        f"/NewStatements/DownloadBillingCsv?Period=1%7C2026&CardDisplayId={CARD}"
+    )
+    for bad_card, bad_period in (
+        ("../x", "11|2026"),
+        (CARD.upper(), "11|2026"),
+        (CARD, "13|2026"),
+        (CARD, "11|2026&x=1"),
+        (CARD, "7"),
+    ):
+        with pytest.raises(InvalidIdentifierError):
+            contract.billing_path(bad_card, bad_period)
+
+
+def test_period_value():
+    assert contract.period_value("November", 2026) == "11|2026"
+    assert contract.period_value("January", 2026) == "1|2026"
+    with pytest.raises(InvalidIdentifierError):
+        contract.period_value("Smarch", 2026)
+
+
+def test_card_arg_shapes():
+    assert contract.is_last4("4321") and not contract.is_last4("789")
+
+
+# -- cards -------------------------------------------------------------------
+
+
+def test_parse_cards():
+    cards = contract.parse_cards(
+        [{"value": CARD, "text": " ending in 4321 "}, {"value": None, "text": "x"}]
+    )
+    assert cards == [Card(id=CARD, last4="4321", label="ending in 4321")]
+
+
+def test_parse_cards_refuses_odd_shapes():
+    with pytest.raises(ContractChangedError) as info:
+        contract.parse_cards(None)
+    assert info.value.code == "billing_page_unrecognised"
+    with pytest.raises(ContractChangedError) as info:
+        contract.parse_cards([{"value": "abc", "text": "ending in 4321"}])
+    assert info.value.code == "card_shape_changed"
+
+
+def test_select_card():
+    one, two = card(), card(CARD2, "1111")
+    assert contract.select_card([one], None) == one
+    assert contract.select_card([one, two], "1111") == two
+    assert one.as_dict() == {"last4": "4321", "label": "ending in 4321"}
+    for cards, wanted, code in (
+        ([], None, "no_cards"),
+        ([one, two], None, "ambiguous_card"),
+        ([one, card(CARD2, "4321")], "4321", "duplicate_last4"),
+        ([one], CARD, "card_not_found"),
+        ([one], "0000", "card_not_found"),
+    ):
+        with pytest.raises(NotFoundError) as info:
+            contract.select_card(cards, wanted)
+        assert info.value.code == code
+
+
+# -- periods -----------------------------------------------------------------
+
+
+def test_parse_periods_skips_last_7_days_and_flags_this_month():
+    periods = contract.parse_periods(PERIOD_OPTIONS)
+    assert [p.value for p in periods] == ["12|2026", "11|2026", "10|2026", "12|2025"]
+    assert periods[0].current and periods[0].month == "December"
+    assert not any(p.current for p in periods[1:])
+
+
+def test_parse_periods_refuses_label_mismatch():
+    with pytest.raises(ContractChangedError) as info:
+        contract.parse_periods([{"value": "11|2026", "text": "October 2026"}])
+    assert info.value.code == "period_shape_changed"
+    with pytest.raises(ContractChangedError):
+        contract.parse_periods([{"value": "7", "text": "Last 7 days only"}])
+
+
+def test_select_period():
+    periods = contract.parse_periods(PERIOD_OPTIONS)
+    assert contract.select_period(periods, month=None, year=None).value == "11|2026"
+    assert contract.select_period(periods, month="December", year=None).value == (
+        "12|2026"
+    )
+    assert contract.select_period(periods, month="December", year=2025).value == (
+        "12|2025"
+    )
+    assert contract.select_period(periods, month=None, year=2025).value == "12|2025"
+    with pytest.raises(NotFoundError) as info:
+        contract.select_period(periods, month="March", year=2024)
+    assert info.value.code == "statement_not_found"
+    assert len(info.value.details["available"]) == 4
+
+
+def test_latest_falls_back_to_this_month_when_it_is_all_there_is():
+    only = [DEC]
+    assert contract.select_period(only, month=None, year=None) == DEC
+
+
+# -- days and CSV ------------------------------------------------------------
+
+
+def test_parse_page_days():
+    days = contract.parse_page_days(
+        [
+            {"date": "27/11/2026", "amount": "£2.20"},
+            {"date": "09/11/2026", "amount": " £15.50"},
+        ],
+        NOV,
+    )
+    assert days == [Day("27/11/2026", 220), Day("09/11/2026", 1550)]
+    assert days[1].display == "£15.50"
+    assert Day("01/11/2026", -220).display == "-£2.20"
+
+
+@pytest.mark.parametrize(
+    ("row", "code"),
+    [
+        ({"date": "2026-11-27", "amount": "£2.20"}, "days_shape_changed"),
+        ({"date": "27/10/2026", "amount": "£2.20"}, "wrong_period"),
+        ({"date": "31/11/2026", "amount": "£2.20"}, "days_shape_changed"),
+        ({"date": "27/11/2026", "amount": "2.20"}, "days_shape_changed"),
+        ({"date": "27/11/2026", "amount": None}, "days_shape_changed"),
+        ("junk", "days_shape_changed"),
+    ],
+)
+def test_parse_page_days_refuses(row, code):
+    with pytest.raises(ContractChangedError) as info:
+        contract.parse_page_days([row], NOV)
+    assert info.value.code == code
+
+
+def test_parse_csv():
+    days = contract.parse_csv(CSV, NOV)
+    assert days == [
+        Day("09/11/2026", 1550),
+        Day("13/11/2026", 1550),
+        Day("27/11/2026", 220),
+    ]
+    assert contract.total_pence(days) == 3320
+    refund = contract.parse_csv("Date,Daily Charge (GBP)\n10/11/2026,2.20\n", NOV)
+    assert refund == [Day("10/11/2026", -220)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        None,
+        "",
+        "<html>sign in</html>",
+        "Date,Amount\n09/11/2026,-1.00\n",
+        "Date,Daily Charge (GBP)\n09/11/2026,-1.00,extra\n",
+        "Date,Daily Charge (GBP)\n09/11/2026,£1.00\n",
+    ],
+)
+def test_parse_csv_refuses(text):
+    with pytest.raises(ContractChangedError) as info:
+        contract.parse_csv(text, NOV)
+    assert info.value.code == "csv_shape_changed"
+
+
+def test_check_days_matches_regardless_of_order():
+    page = [Day("27/11/2026", 220), Day("13/11/2026", 1550), Day("09/11/2026", 1550)]
+    contract.check_days(page, contract.parse_csv(CSV, NOV))
+
+
+def test_check_days_mismatch_names_the_difference():
+    page = [Day("27/11/2026", 220), Day("13/11/2026", 1550)]
+    with pytest.raises(ContractChangedError) as info:
+        contract.check_days(page, contract.parse_csv(CSV, NOV))
+    assert info.value.code == "statement_mismatch"
+    assert info.value.details["onlyInCsv"] == ["09/11/2026 1550"]
+
+
+# -- download name and filename ----------------------------------------------
+
+
+def test_parse_download_name():
+    name = contract.parse_download_name(
+        "Visa - 4321 - November 2026 (Payments)", card(), NOV
+    )
+    assert name == DownloadName(card="Visa - 4321", last4="4321")
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        (None, "download_name_changed"),
+        ("Visa - 4321 - November 2026", "download_name_changed"),
+        ("Visa - 1111 - November 2026 (Payments)", "wrong_statement"),
+        ("Visa - 4321 - October 2026 (Payments)", "wrong_statement"),
+    ],
+)
+def test_parse_download_name_refuses(text, code):
+    with pytest.raises(ContractChangedError) as info:
+        contract.parse_download_name(text, card(), NOV)
+    assert info.value.code == code
+
+
+def test_filename_and_warnings():
+    assert contract.statement_filename(card(), NOV, 6140) == (
+        "TfL_Statement_November_2026_4321_GBP61.40.pdf"
+    )
+    assert contract.statement_filename(card(), NOV, None) == (
+        "TfL_Statement_November_2026_4321.pdf"
+    )
+    assert contract.format_pence(-5) == "-0.05"
+    assert contract.sanity_warnings(NOV) == []
+    assert "partial" in contract.sanity_warnings(DEC)[0]
+
+
+# -- PDF text ----------------------------------------------------------------
+
+
+def jspdf(*lines: str) -> bytes:
+    body = "\n".join(
+        "BT /F1 10 Tf 1 0 0 1 40 700 Tm ("
+        + s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        + ") Tj ET"
+        for s in lines
+    )
+    return b"%PDF-1.3\n" + body.encode("latin-1") + b"\n%%EOF"
+
+
+NAME = DownloadName(card="Visa - 4321", last4="4321")
+DAYS = [Day("27/11/2026", 220), Day("13/11/2026", 1550)]
+GOOD = (
+    "Payment Statement",
+    "Card:",
+    "Visa - 4321",
+    "Date range:",
+    "01/11/2026 to 30/11/2026",
+    "27/11/2026",
+    "£2.20",
+    "Kings Cross St Pancras (Underground) to Liverpool Street",
+    "13/11/2026",
+    "£15.50",
+)
+
+
+def test_pdf_strings_unescape():
+    strings = contract.pdf_strings(jspdf("a (b) c", "back\\slash", "£1.00"))
+    assert strings == ["a (b) c", "back\\slash", "£1.00"]
+    assert contract.pdf_strings(b"(caf\\351) Tj") == ["café"]
+
+
+def test_check_pdf_passes():
+    contract.check_pdf(jspdf(*GOOD), NAME, NOV, DAYS)
+
+
+@pytest.mark.parametrize(
+    ("drop", "failed"),
+    [
+        ("Payment Statement", ["hasTitle"]),
+        ("Visa - 4321", ["hasCard"]),
+        ("01/11/2026 to 30/11/2026", ["hasDateRange"]),
+        ("£15.50", ["hasEveryDay"]),
+    ],
+)
+def test_check_pdf_names_what_is_missing(drop, failed):
+    lines = [s for s in GOOD if s != drop]
+    with pytest.raises(PdfInvalidError) as info:
+        contract.check_pdf(jspdf(*lines), NAME, NOV, DAYS)
+    assert info.value.code == "pdf_mismatch"
+    assert info.value.details["failed"] == failed
+
+
+def test_check_pdf_compressed_has_no_text():
+    with pytest.raises(PdfInvalidError) as info:
+        contract.check_pdf(b"%PDF-1.3\n/Filter /FlateDecode\nstream x", NAME, NOV, DAYS)
+    assert "hasText" in info.value.details["failed"]

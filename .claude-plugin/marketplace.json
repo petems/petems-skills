@@ -33,6 +33,11 @@
       "description": "Download and verify Peloton membership invoice PDFs via the bundled peloton-invoice CLI (Patchright)"
     },
     {
+      "name": "tfl-statement-download-petems",
+      "source": "./",
+      "description": "Download and verify TfL contactless payment statement PDFs via the bundled tfl-statement CLI (Patchright)"
+    },
+    {
       "name": "blog-post-writer-petems",
       "source": "./",
       "description": "Transform brain dumps into blog posts in Peter's casual, self-deprecating British voice"
