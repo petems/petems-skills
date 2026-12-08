@@ -141,9 +141,23 @@ def test_select_period():
     assert len(info.value.details["available"]) == 4
 
 
-def test_latest_falls_back_to_this_month_when_it_is_all_there_is():
-    only = [DEC]
-    assert contract.select_period(only, month=None, year=None) == DEC
+def test_latest_never_falls_back_to_the_partial_month():
+    with pytest.raises(NotFoundError) as info:
+        contract.select_period([DEC], month=None, year=None)
+    assert info.value.code == "no_complete_month"
+    assert contract.select_period([DEC], month="December", year=None) == DEC
+
+
+def test_parse_periods_refuses_an_unknown_value_among_good_ones():
+    options = [
+        {"value": "7", "text": "Last 7 days only"},
+        {"value": "12|2026", "text": "This month"},
+        {"value": "2026-11", "text": "November 2026"},
+        {"value": "10|2026", "text": "October 2026"},
+    ]
+    with pytest.raises(ContractChangedError) as info:
+        contract.parse_periods(options)
+    assert info.value.code == "period_shape_changed"
 
 
 # -- days and CSV ------------------------------------------------------------
@@ -254,8 +268,27 @@ def test_filename_and_warnings():
         "TfL_Statement_November_2026_4321.pdf"
     )
     assert contract.format_pence(-5) == "-0.05"
-    assert contract.sanity_warnings(NOV) == []
-    assert "partial" in contract.sanity_warnings(DEC)[0]
+    assert contract.sanity_warnings(NOV, [Day("09/11/2026", 1550)]) == []
+    assert "partial" in contract.sanity_warnings(DEC, [])[0]
+    credit = contract.sanity_warnings(NOV, [Day("09/11/2026", -220)])
+    assert len(credit) == 1 and "credits" in credit[0]
+
+
+def test_credit_nets_off_the_total():
+    charges = contract.parse_csv(
+        "Date,Daily Charge (GBP)\n09/11/2026,-15.50\n10/11/2026,2.20\n", NOV
+    )
+    assert contract.total_pence(charges) == 1330
+    assert contract.statement_filename(card(), NOV, 1330).endswith("_GBP13.30.pdf")
+
+
+def test_date_key_orders_by_calendar():
+    days = [Day("09/11/2026", 1), Day("27/10/2026", 1), Day("13/11/2026", 1)]
+    assert [d.date for d in sorted(days, key=contract.date_key)] == [
+        "27/10/2026",
+        "09/11/2026",
+        "13/11/2026",
+    ]
 
 
 # -- PDF text ----------------------------------------------------------------
@@ -268,7 +301,13 @@ def jspdf(*lines: str) -> bytes:
         + ") Tj ET"
         for s in lines
     )
-    return b"%PDF-1.3\n" + body.encode("latin-1") + b"\n%%EOF"
+    return (
+        b"%PDF-1.3\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+        b"3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n"
+        + body.encode("latin-1")
+        + b"\n%%EOF\n"
+    )
 
 
 NAME = DownloadName(card="Visa - 4321", last4="4321")
@@ -318,3 +357,59 @@ def test_check_pdf_compressed_has_no_text():
     with pytest.raises(PdfInvalidError) as info:
         contract.check_pdf(b"%PDF-1.3\n/Filter /FlateDecode\nstream x", NAME, NOV, DAYS)
     assert "hasText" in info.value.details["failed"]
+
+
+def test_check_pdf_refuses_swapped_daily_totals():
+    lines = list(GOOD)
+    a, b = lines.index("£2.20"), lines.index("£15.50")
+    lines[a], lines[b] = lines[b], lines[a]
+    with pytest.raises(PdfInvalidError) as info:
+        contract.check_pdf(jspdf(*lines), NAME, NOV, DAYS)
+    assert info.value.details["failed"] == ["hasEveryDay"]
+
+
+def test_check_pdf_refuses_a_total_only_present_as_a_fare():
+    # 13/11 has no total of its own; £15.50 appears only as a journey fare.
+    lines = [s for s in GOOD if s != "£15.50"] + ["Bank to Stratford", "£15.50"]
+    with pytest.raises(PdfInvalidError) as info:
+        contract.check_pdf(jspdf(*lines), NAME, NOV, DAYS)
+    assert info.value.details["failed"] == ["hasEveryDay"]
+
+
+def test_check_pdf_refuses_a_wrong_end_date():
+    lines = [s.replace("30/11/2026", "29/11/2026") for s in GOOD]
+    with pytest.raises(PdfInvalidError) as info:
+        contract.check_pdf(jspdf(*lines), NAME, NOV, DAYS)
+    assert info.value.details["failed"] == ["hasDateRange"]
+
+
+def test_current_month_checks_only_the_start_date():
+    dec = [Day("02/12/2026", 300)]
+    lines = ["Payment Statement", "Visa - 4321", "01/12/2026 to 07/12/2026"]
+    contract.check_pdf(jspdf(*lines, "02/12/2026", "£3.00"), NAME, DEC, dec)
+    assert contract.date_range_text(DEC) == "01/12/2026 to "
+    assert contract.date_range_text(NOV) == "01/11/2026 to 30/11/2026"
+
+
+def test_check_pdf_refuses_text_without_document_structure():
+    raw = b"%PDF-1.3\n" + b"\n".join(
+        b"(" + s.encode("latin-1").replace(b"(", b"\\(").replace(b")", b"\\)") + b") Tj"
+        for s in GOOD
+    )
+    with pytest.raises(PdfInvalidError) as info:
+        contract.check_pdf(raw, NAME, NOV, DAYS)
+    assert info.value.details["failed"] == ["hasStructure"]
+
+
+def test_download_name_card_is_letters_and_spaces_only():
+    for text in (
+        "Visa' ; rm -rf ~ ; ' - 4321 - November 2026 (Payments)",
+        "Visa $(id) - 4321 - November 2026 (Payments)",
+    ):
+        with pytest.raises(ContractChangedError) as info:
+            contract.parse_download_name(text, card(), NOV)
+        assert info.value.code == "download_name_changed"
+    amex = contract.parse_download_name(
+        "American Express - 4321 - November 2026 (Payments)", card(), NOV
+    )
+    assert amex.card == "American Express - 4321"

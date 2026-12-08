@@ -58,7 +58,8 @@ them on exit; the CLI keeps them in `~/.tfl-statement/session-cookies.json`
 `TFL_STATEMENT_HEADLESS=1`) to hide it. Headless has not been verified against
 the live site.
 
-`--latest` (the default) is the most recent complete month. `--card` is the
+`--latest` (the default) is the most recent complete month; it never falls
+back to the unfinished current month (ask for that with `--month`). `--card` is the
 card's last four digits, and is only needed when the account has more than
 one contactless card. TfL changes its card ids on every sign-in, so they are
 never printed or accepted.
@@ -66,7 +67,8 @@ never printed or accepted.
 `download` writes `TfL_Statement_<Month>_<Year>_<last4>_GBP<total>.pdf` (mode
 0600, atomically), refuses to replace an existing file unless given
 `--overwrite`, and prints `{path, bytes, month, year, card, total, currency,
-days, warnings}`.
+days, warnings}`. `total` and `days` come from TfL's signed CSV, so a credit
+is netted off and flagged in `warnings`.
 
 ## Exit codes
 
@@ -77,10 +79,10 @@ days, warnings}`.
 | 3 | `no_profile`, `redirected_to_sign_in`, `not_signed_in`, `csv_unauthorized` | No usable session. Run `tfl-statement login` |
 | 4 | `profile_busy`, `profile_busy_stray_chromium` | Another `tfl-statement` (or a leftover Chromium) holds the profile |
 | 5 | `*_shape_changed`, `billing_page_unrecognised`, `statement_mismatch`, `wrong_statement`, `wrong_download`, ... | The site changed. See `../references/tfl-contactless-pages.md` |
-| 6 | `no_payments`, `statement_not_found`, `ambiguous_card`, `card_not_found`, `duplicate_last4`, `no_cards` | Nothing (or more than one thing) matches; `details` says what exists |
+| 6 | `no_payments`, `statement_not_found`, `no_complete_month`, `ambiguous_card`, `card_not_found`, `duplicate_last4`, `no_cards` | Nothing (or more than one thing) matches; `details` says what exists |
 | 7 | `pdf_mismatch`, `no_download`, `download_failed`, `pdf_not_pdf`, `pdf_too_small`, `pdf_too_large` | The PDF was missing or not this statement |
 | 8 | `browser_shutdown_unconfirmed` | Chromium may still be running on the profile |
-| 9 | `network_error`, `csv_failed`, `navigation_*` | Unexpected status, or the network failed |
+| 9 | `network_error`, `csv_failed`, `navigation_*`, `browser_closed`, `browser_error` | Unexpected status, the network failed, or the browser failed mid-run |
 | 10 | `output_exists` | The file exists; re-run with `--overwrite` to replace it |
 
 Errors are JSON on stderr. For exit codes 5, 7 and 9 a redacted request log

@@ -40,6 +40,7 @@ NO_HISTORY_MARKER = "No payment history exists"
 PDF_TITLE = "Payment Statement"
 CSV_HEADER = ("Date", "Daily Charge (GBP)")
 CURRENCY = "GBP"
+LAST_7_DAYS = "7"  # the Period select's "Last 7 days only" option
 
 _CARD_ID = re.compile(r"^[0-9a-f]{32}$")
 _LAST4 = re.compile(r"ending in (\d{4})")
@@ -47,9 +48,12 @@ _PERIOD = re.compile(r"^(1[0-2]|[1-9])\|(\d{4})$")
 _DATE = re.compile(r"^(\d{2})/(\d{2})/(\d{4})$")
 _AMOUNT = re.compile(r"^(-)?£(\d{1,4})\.(\d{2})$")
 _CSV_AMOUNT = re.compile(r"^(-)?(\d{1,4})\.(\d{2})$")
-# "Visa - 4321 - November 2026 (Payments)"
+# "Visa - 4321 - November 2026 (Payments)". The scheme name is letters and
+# spaces only ("Visa", "American Express"), so the card name never carries
+# quotes or shell syntax into anything that echoes it.
 _DOWNLOAD_NAME = re.compile(
-    r"^(?P<card>.+ - (?P<last4>\d{4})) - (?P<month>[A-Z][a-z]+) (?P<year>\d{4}) "
+    r"^(?P<card>[A-Za-z][A-Za-z ]{0,30} - (?P<last4>\d{4})) - "
+    r"(?P<month>[A-Z][a-z]+) (?P<year>\d{4}) "
     r"\(Payments\)$"
 )
 
@@ -164,9 +168,15 @@ def parse_periods(raw: Any) -> list[Period]:
         value, text = option.get("value"), option.get("text")
         if not isinstance(value, str) or not isinstance(text, str):
             continue
+        if value == LAST_7_DAYS:
+            continue
         match = _PERIOD.match(value)
         if not match:
-            continue
+            raise ContractChangedError(
+                "A period option's value changed shape",
+                code="period_shape_changed",
+                value=value[:20],
+            )
         month, year = MONTHS[int(match.group(1)) - 1], int(match.group(2))
         text = " ".join(text.split())
         current = text == "This month"
@@ -229,7 +239,13 @@ def select_period(
         for period in periods:
             if not period.current:
                 return period
-        return periods[0]
+        # Never fall back to the partial current month without being asked.
+        raise NotFoundError(
+            "TfL offers no complete month yet. Ask for the current month "
+            "explicitly with --month.",
+            code="no_complete_month",
+            available=available,
+        )
     matches = [
         p
         for p in periods
@@ -357,6 +373,12 @@ def check_days(page_days: list[Day], csv_days: list[Day]) -> None:
         )
 
 
+def date_key(day: Day) -> tuple[int, int, int]:
+    """Sort key for a ``dd/mm/yyyy`` day: ``(year, month, day)``."""
+    d, m, y = (int(part) for part in day.date.split("/"))
+    return (y, m, d)
+
+
 def total_pence(days: Iterable[Day]) -> int:
     return sum(d.pence for d in days)
 
@@ -403,13 +425,19 @@ def statement_filename(card: Card, period: Period, total: int | None) -> str:
     return name + ".pdf"
 
 
-def sanity_warnings(period: Period) -> list[str]:
+def sanity_warnings(period: Period, charges: list[Day]) -> list[str]:
+    warnings = []
     if period.current:
-        return [
+        warnings.append(
             f"{period.month} {period.year} is not over yet, so this statement is "
             "partial and will change"
-        ]
-    return []
+        )
+    if any(d.pence < 0 for d in charges):
+        warnings.append(
+            "the statement includes credits (positive CSV amounts), netted off the "
+            "total; how TfL shows refunds has not been verified against the live site"
+        )
+    return warnings
 
 
 # -- the PDF -----------------------------------------------------------------
@@ -437,21 +465,57 @@ def pdf_strings(data: bytes) -> list[str]:
     return [_unescape(m.group(1)).decode("latin-1") for m in _TJ.finditer(data)]
 
 
+# A document a reader can open: jsPDF always writes these.
+_STRUCTURE = (
+    re.compile(rb"/Type\s*/Catalog\b"),
+    re.compile(rb"/Type\s*/Pages\b"),
+    re.compile(rb"/Type\s*/Page\b"),
+    re.compile(rb"%%EOF\s*$"),
+)
+
+
+def has_pdf_structure(data: bytes) -> bool:
+    """A catalog, a page tree, at least one page, and a final ``%%EOF``."""
+    return all(p.search(data) for p in _STRUCTURE)
+
+
+def date_range_text(period: Period) -> str:
+    """``01/11/2026 to 30/11/2026``; only the start for the unfinished month."""
+    month = MONTHS.index(period.month) + 1
+    start = f"01/{month:02d}/{period.year} to "
+    if period.current:
+        return start  # TfL's end date for a partial month is not verified
+    last = monthrange(period.year, month)[1]
+    return f"{start}{last:02d}/{month:02d}/{period.year}"
+
+
+def daily_headings(strings: list[str]) -> Counter[tuple[str, str]]:
+    """Each date string and the amount drawn straight after it (the day's total)."""
+    return Counter(
+        (strings[i], strings[i + 1])
+        for i in range(len(strings) - 1)
+        if _DATE.match(strings[i]) and _AMOUNT.match(strings[i + 1])
+    )
+
+
 def pdf_checks(
     data: bytes, name: DownloadName, period: Period, days: list[Day]
 ) -> dict[str, bool]:
     strings = pdf_strings(data)
-    joined = "\n".join(strings)
-    month = MONTHS.index(period.month) + 1
-    checks = {
+    expected_range = date_range_text(period)
+    expected_days = Counter((d.date, d.display) for d in days)
+    return {
+        "hasStructure": has_pdf_structure(data),
         "hasText": bool(strings),
         "hasTitle": PDF_TITLE in strings,
         "hasCard": name.card in strings,
-        "hasDateRange": f"01/{month:02d}/{period.year} to " in joined,
+        "hasDateRange": any(
+            s == expected_range or (period.current and s.startswith(expected_range))
+            for s in strings
+        ),
+        # Each date paired with its own total, so swapped totals fail.
+        "hasEveryDay": daily_headings(strings) == expected_days,
     }
-    missing = [d for d in days if d.date not in strings or d.display not in strings]
-    checks["hasEveryDay"] = not missing
-    return checks
 
 
 def check_pdf(data: bytes, name: DownloadName, period: Period, days: list[Day]) -> None:

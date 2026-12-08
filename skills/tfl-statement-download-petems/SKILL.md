@@ -118,8 +118,9 @@ On success it prints one JSON object on stdout:
 }
 ```
 
-Keep `card`, `total` and the first and last `days` entries for step 5.
-Mention any `warnings` to the user (a partial current month).
+`days` is newest first; `total` is the net charge from TfL's CSV. Keep
+`card`, `total` and the first `days` entry for step 5. Mention any `warnings`
+to the user (a partial current month, or credits netted off the total).
 
 To see what exists without downloading, `tfl-statement list` prints
 `{"cards": [{last4, label}], "periods": [{value, month, year, current}]}`,
@@ -160,6 +161,9 @@ code.
     tell them apart; the user can hide one on the TfL site, or download that
     statement there.
   - `no_cards`: no contactless card is registered on the account.
+  - `no_complete_month`: TfL offers only the current, unfinished month.
+    Ask whether they want that partial statement, and if so re-run with
+    `--month <current month>`.
 - **5, 7 or 9.** See step 4.
 - **8, browser shutdown unconfirmed.** The statement may well have been saved
   (stdout will say so), but a Chromium may still be running on the profile.
@@ -191,7 +195,11 @@ the statement page shows the user's name and address.
 ### 5. Verify the PDF
 
 1. Run, substituting `card`, the month's first day (`01/MM/YYYY`), the newest
-   day's `date` and its `amount` from step 2, and the `path`:
+   day's `date` and its `amount` from step 2, and the `path`. Every value but
+   the path has already passed a strict pattern in the CLI (the card is
+   letters, spaces, ` - ` and four digits; dates are `dd/mm/yyyy`; amounts are
+   digits and a dot), so none can contain a quote. Quote the path exactly as
+   in step 2, writing any single quote in it as `'\''`:
 
    ```bash
    txt=$(pdftotext -layout '<PATH>' - 2>/dev/null)
@@ -238,10 +246,12 @@ The CLI names the file; do not rename it.
 | 6 | `statement_not_found` | Show `details.available` and ask the user to pick |
 | 6 | `ambiguous_card`, `card_not_found` | Show `details.options`, ask which, re-run with `--card <last4>` |
 | 6 | `duplicate_last4`, `no_cards` | Explain; nothing the CLI can download |
-| 7 | `pdf_mismatch` | The PDF did not show the title, card, date range or every day (`details.failed`). Nothing was saved. Report |
+| 6 | `no_complete_month` | Only the partial current month exists. Ask, then re-run with `--month` |
+| 7 | `pdf_mismatch` | The PDF was not a complete document, or did not show the title, card, date range, or each day with its own total (`details.failed`). Nothing was saved. Report |
 | 7 | `no_download`, `download_failed`, `pdf_not_pdf`, `pdf_too_small`, `pdf_too_large` | The PDF button produced no usable file. Retry once, then report |
 | 8 | `browser_shutdown_unconfirmed` | Chromium may still be running on `~/.tfl-statement/profile`. Ask the user to quit it before the next run |
 | 9 | `network_error`, `csv_failed`, `navigation_*` | Site unreachable or an unexpected status. Retry once, then report |
 | 9 | `browser_closed` | The browser window was closed mid-run. Retry and leave the window alone |
+| 9 | `browser_error` | The browser failed mid-run (fetching the CSV or the PDF). Retry once, then report |
 | 10 | `output_exists` | Ask: overwrite (re-run with `--overwrite`), save elsewhere, or skip |
 | n/a | `MISSING:` lines in step 5 | Warn the user with specifics; ask whether to keep the file |

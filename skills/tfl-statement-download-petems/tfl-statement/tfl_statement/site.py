@@ -27,6 +27,7 @@ from skill_browser.errors import (
     NotLoggedInError,
     PdfInvalidError,
 )
+from skill_browser.pdf import DEFAULT_MAX_BYTES
 
 from tfl_statement import contract
 from tfl_statement.contract import Card, Day, DownloadName, Period
@@ -37,7 +38,9 @@ NAV_TIMEOUT_MS = 30_000
 PAGE_TIMEOUT_SECONDS = 25.0
 SSO_BOUNCE_SECONDS = 10.0
 CSV_TIMEOUT_MS = 20_000
-DOWNLOAD_TIMEOUT_MS = 30_000
+LOAD_WAIT_MS = 15_000
+# A first click can land before the handler is bound, so one retry.
+DOWNLOAD_ATTEMPTS_MS = (10_000, 20_000)
 
 
 @dataclass(frozen=True)
@@ -122,7 +125,8 @@ class Statement:
     card: Card
     period: Period
     name: DownloadName
-    days: list[Day]
+    days: list[Day]  # as the page (and so the PDF) shows them: unsigned
+    charges: list[Day]  # TfL's CSV, signed: a credit is negative
 
 
 class TflAccount:
@@ -258,17 +262,36 @@ class TflAccount:
                 "The Billing page has no 'Download PDF format' button",
                 code="pdf_button_missing",
             )
-        contract.check_days(days, await self.csv_days(card, period))
-        return Statement(card=card, period=period, name=name, days=days)
+        charges = await self.csv_days(card, period)
+        contract.check_days(days, charges)
+        return Statement(
+            card=card, period=period, name=name, days=days, charges=charges
+        )
+
+    def _browser_failure(self, what: str, exc: Exception) -> ApiError:
+        """A Patchright failure as a typed error, naming no URL or browser text."""
+        try:
+            self.browser.page  # raises browser_closed if the window is gone
+        except ApiError as closed:
+            return closed
+        return ApiError(
+            f"The browser failed while {what} ({type(exc).__name__})",
+            code="browser_error",
+        )
 
     async def csv_days(self, card: Card, period: Period) -> list[Day]:
-        result = await self.page.evaluate(
-            _FETCH_CSV,
-            {
-                "path": contract.csv_path(card.id, period.value),
-                "timeoutMs": CSV_TIMEOUT_MS,
-            },
-        )
+        from patchright.async_api import Error as PlaywrightError
+
+        try:
+            result = await self.page.evaluate(
+                _FETCH_CSV,
+                {
+                    "path": contract.csv_path(card.id, period.value),
+                    "timeoutMs": CSV_TIMEOUT_MS,
+                },
+            )
+        except PlaywrightError as exc:
+            raise self._browser_failure("fetching the CSV statement", exc) from None
         if not isinstance(result, dict):
             result = {"networkError": "no_result"}
         if result.get("networkError"):
@@ -300,18 +323,39 @@ class TflAccount:
 
     async def download_pdf(self, statement: Statement) -> bytes:
         """Click "Download PDF format" and take the browser download."""
+        from patchright.async_api import Error as PlaywrightError
         from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
-        button = self.page.locator("#travelstatement-pdf-button")
+        page = self.page
+        # The button's handler is bound in jQuery's document.ready, behind the
+        # page's third-party scripts, so a click before then does nothing. Let
+        # the page finish loading first. Best effort: a tracker that never
+        # finishes must not block the download.
         try:
-            async with self.page.expect_download(timeout=DOWNLOAD_TIMEOUT_MS) as info:
-                await button.click()
-            download = await info.value
-        except PlaywrightTimeoutError:
+            await page.wait_for_load_state("load", timeout=LOAD_WAIT_MS)
+        except PlaywrightError:
+            logger.debug("The Billing page did not finish loading; clicking anyway")
+        button = page.locator("#travelstatement-pdf-button")
+        download = None
+        for timeout_ms in DOWNLOAD_ATTEMPTS_MS:
+            try:
+                async with page.expect_download(timeout=timeout_ms) as info:
+                    # Dispatched, not clicked: TfL's cookie banner can cover
+                    # the button, and a pointer click then waits on it until
+                    # it times out. The jQuery handler fires either way, and
+                    # no cookie choice is made for the user.
+                    await button.dispatch_event("click")
+                download = await info.value
+                break
+            except PlaywrightTimeoutError:
+                logger.info("No download after %d ms; clicking again", timeout_ms)
+            except PlaywrightError as exc:
+                raise self._browser_failure("downloading the PDF", exc) from None
+        if download is None:
             raise PdfInvalidError(
                 "Clicking 'Download PDF format' produced no download",
                 code="no_download",
-            ) from None
+            )
         try:
             failure = await download.failure()
             if failure:
@@ -326,7 +370,9 @@ class TflAccount:
                 raise ContractChangedError(
                     "The download is not this statement's PDF", code="wrong_download"
                 )
-            return Path(await download.path()).read_bytes()
+            return read_capped(Path(await download.path()))
+        except PlaywrightError as exc:
+            raise self._browser_failure("reading the PDF download", exc) from None
         finally:
             try:
                 await download.delete()
@@ -334,3 +380,16 @@ class TflAccount:
                 logger.debug(
                     "Deleting the browser's download copy failed", exc_info=True
                 )
+
+
+def read_capped(path: Path, limit: int = DEFAULT_MAX_BYTES) -> bytes:
+    """The file's bytes, refusing anything over *limit* without reading it all."""
+    with path.open("rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise PdfInvalidError(
+            f"The PDF is over the {limit}-byte cap",
+            code="pdf_too_large",
+            bytes=path.stat().st_size,
+        )
+    return data

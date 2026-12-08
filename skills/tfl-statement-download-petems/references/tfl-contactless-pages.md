@@ -46,7 +46,8 @@ holds a GET form with two selects:
   DevTools browser and in the CLI's profile. So the CLI never prints it or
   takes it as input; `--card` is the last four digits.
 - `select#Period`: `7` = "Last 7 days only", then `M|YYYY` options newest
-  first. The first is labelled "This month" (the current, unfinished month),
+  first. Only `7` is skipped; any other value that is not `M|YYYY` is a site
+  change. The first is labelled "This month" (the current, unfinished month),
   the rest `November 2026` and so on, back about 12 months (13 months
   observed, December 2025 to December 2026). The CLI checks every label
   matches its value.
@@ -114,7 +115,9 @@ Date,Daily Charge (GBP)
   multiset. Disagreement is `statement_mismatch` (exit 5).
 - How a refund appears is not yet observed. The parser takes a positive CSV
   value as a credit, and the comparison uses amounts without sign, because
-  the page shows none.
+  the page shows none. The CLI reports `total` and `days` from the signed
+  CSV, so a credit is netted off rather than counted as a charge, and adds a
+  warning.
 
 ## PDF statement
 
@@ -137,15 +140,36 @@ On click, `#travelstatement-pdf-button` reads the day rows from the DOM, and
 jsPDF 1.2.60 builds the document. FileSaver then saves it through a blob URL
 with `download="Visa - 4321 - November 2026 (Payments).pdf"`. The CLI clicks
 the button and takes Patchright's download event, checks the suggested
-filename, reads the bytes and deletes the browser's temporary copy.
+filename, reads at most the 20 MB cap and deletes the browser's temporary
+copy.
+
+Two live traps (2026-12-08):
+
+- **The handler is bound late**, in jQuery's `document.ready`, behind the
+  page's ad and analytics scripts. The CLI waits (up to 15 seconds) for the
+  page's `load` event, and clicks again once if no download starts within
+  10 seconds.
+- **The Cookiebot banner ("Your cookie settings") covers the button** on a
+  profile that has not answered it. A pointer click waits for the button to
+  be clickable until it times out, which showed up as `no_download` on three
+  runs out of three. The CLI dispatches the click event on the button
+  instead, which fires the jQuery handler and makes no cookie choice for the
+  user.
 
 What the CLI checks in the PDF (jsPDF writes text uncompressed, one
 `(string) Tj` per line, so this works without poppler):
 
+- a readable document: a `/Type /Catalog`, a `/Type /Pages` tree, at least
+  one `/Type /Page`, and a final `%%EOF`
 - the title `Payment Statement`
-- the card name `Visa - 4321`
-- the date range, starting `01/MM/YYYY to`
-- every day's date and `£` total from the page
+- the card name `Visa - 4321` (the scheme name must be letters and spaces)
+- the full date range, `01/11/2026 to 30/11/2026`, with the calendar month
+  end. For the unfinished current month only the start is checked, because
+  TfL's end date for a partial month has not been observed
+- each day's total: the date string followed immediately by its `£` amount
+  (the order jsPDF draws a day heading in), compared with the page's days as
+  a multiset. Swapped totals, or a total that only appears as a journey fare,
+  fail
 
 A month with 7 charged days was 20,621 bytes over 2 pages. The CLI refuses
 anything under 4,000 bytes. The PDF shows the card holder's name, postal

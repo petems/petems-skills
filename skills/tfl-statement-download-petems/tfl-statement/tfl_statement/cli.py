@@ -78,7 +78,8 @@ async def cmd_download(args: argparse.Namespace) -> None:
                 200, "", data, min_bytes=PDF_MIN_BYTES, check_content_type=False
             )
             contract.check_pdf(data, statement.name, period, statement.days)
-            total = contract.total_pence(statement.days)
+            # Totals come from TfL's signed CSV, so a credit is netted off.
+            total = contract.total_pence(statement.charges)
             path = out_dir / contract.statement_filename(card, period, total)
             write_private_atomic(path, data, overwrite=args.overwrite)
             # Emitted inside the profile block, so a result is never lost to an
@@ -94,9 +95,12 @@ async def cmd_download(args: argparse.Namespace) -> None:
                     "currency": contract.CURRENCY,
                     "days": [
                         {"date": d.date, "amount": contract.format_pence(d.pence)}
-                        for d in statement.days
+                        # Newest first, as the Billing page lists them.
+                        for d in sorted(
+                            statement.charges, key=contract.date_key, reverse=True
+                        )
                     ],
-                    "warnings": contract.sanity_warnings(period),
+                    "warnings": contract.sanity_warnings(period, statement.charges),
                 }
             )
 

@@ -13,6 +13,7 @@ when neither is usable.
 from __future__ import annotations
 
 import asyncio
+from calendar import monthrange
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -94,7 +95,8 @@ def billing_html(card: str, period: str, state: FakeTfl) -> str:
             "Card:",
             label,
             "Date range:",
-            f"01/{int(month):02d}/{year} to 30/{int(month):02d}/{year}",
+            f"01/{int(month):02d}/{year} to "
+            f"{monthrange(int(year), int(month))[1]:02d}/{int(month):02d}/{year}",
         ]
         for d, p in rows:
             if state.pdf_drops_day and d == rows[-1][0]:
@@ -106,11 +108,14 @@ def billing_html(card: str, period: str, state: FakeTfl) -> str:
         <a href="#" id="travelstatement-pdf-button">Download PDF format</a>
         <a href="/NewStatements/DownloadBillingCsv?Period={period.replace("|", "%7C")}&amp;CardDisplayId={card}">Download CSV format</a>
         <script>
-        document.getElementById('travelstatement-pdf-button').addEventListener('click', e => {{
+        // Like TfL, the click handler may bind after the page has loaded.
+        setTimeout(() => document.getElementById('travelstatement-pdf-button').addEventListener('click', e => {{
           e.preventDefault();
           if ({json.dumps(state.no_download)}) return;
           const lines = {json.dumps(lines)};
-          let pdf = '%PDF-1.3\\n';
+          let pdf = '%PDF-1.3\\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\\n' +
+            '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\\n' +
+            '3 0 obj << /Type /Page /Parent 2 0 R >> endobj\\n';
           for (const s of lines) pdf += 'BT /F1 10 Tf (' + s + ') Tj ET\\n';
           pdf += '% ' + 'x'.repeat(6000) + '\\n%%EOF';
           const bytes = Uint8Array.from(pdf, c => c.charCodeAt(0));
@@ -118,10 +123,12 @@ def billing_html(card: str, period: str, state: FakeTfl) -> str:
           a.href = URL.createObjectURL(new Blob([bytes], {{type: 'application/pdf'}}));
           a.download = {json.dumps(name + ".pdf")};
           document.body.appendChild(a); a.click();
-        }});
+        }}), {state.handler_delay_ms});
         </script>"""
     return f"""<!doctype html><html><body>
     <form action="/HomePage/SignOut" method="post"><button>Sign out</button></form>
+    <div id="CybotCookiebotDialog" style="position:fixed;inset:0;z-index:9999;background:#fff8">
+      Your cookie settings</div>
     <h2>Journey &amp; payment history</h2>
     <form method="get">
       <select id="Period" name="Period">{period_opts}</select>
@@ -138,6 +145,7 @@ class FakeTfl:
         self.csv_extra_day = False
         self.pdf_drops_day = False
         self.no_download = False
+        self.handler_delay_ms = 0
 
     @property
     def site(self) -> Site:
@@ -310,7 +318,7 @@ async def test_pdf_missing_a_day_is_refused(launched):
 async def test_no_download_event(launched, monkeypatch):
     state, browser = launched
     state.no_download = True
-    monkeypatch.setattr(site_mod, "DOWNLOAD_TIMEOUT_MS", 1_500)
+    monkeypatch.setattr(site_mod, "DOWNLOAD_ATTEMPTS_MS", (700, 700))
     account = TflAccount(browser, state.site)
     statement = await _statement(account)
     with pytest.raises(PdfInvalidError) as info:
@@ -401,3 +409,15 @@ def test_cli_end_to_end(tmp_path, fake, monkeypatch, capsys):
     missing = [*base, "download", "--month", "mar", "--year", "2024", "--card", "1111"]
     assert cli_mod.main(missing) == 6
     assert json.loads(capsys.readouterr().err)["error"] == "statement_not_found"
+
+
+async def test_late_bound_pdf_handler_is_retried(launched, monkeypatch):
+    state, browser = launched
+    # The first click lands before the handler binds (as seen live) and is
+    # lost; the retry after the first attempt times out succeeds.
+    state.handler_delay_ms = 1_000
+    monkeypatch.setattr(site_mod, "DOWNLOAD_ATTEMPTS_MS", (2_500, 5_000))
+    account = TflAccount(browser, state.site)
+    statement = await _statement(account)
+    data = await account.download_pdf(statement)
+    contract.check_pdf(data, statement.name, statement.period, statement.days)
