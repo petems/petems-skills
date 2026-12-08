@@ -8,8 +8,10 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import sys
+import time
 
 from skill_browser import cli
+from skill_browser.errors import NotLoggedInError
 from skill_browser.files import write_private_atomic
 from skill_browser.months import parse_month
 from skill_browser.pdf import validate_pdf
@@ -105,15 +107,39 @@ async def cmd_download(args: argparse.Namespace) -> None:
             )
 
 
+def check_session_saved(path: Path, since: float) -> None:
+    """The session cookies were written by this login's browser close.
+
+    TfL's sign-in cookies have no expiry, so they only survive a restart in
+    this file. ``BrowserManager`` logs a failed save rather than raising, so
+    a login that could not save it would look successful and the next run
+    would be signed out.
+    """
+    try:
+        stat = path.stat()
+    except OSError:
+        stat = None
+    if stat is None or stat.st_mtime < since or stat.st_size < 3:
+        raise NotLoggedInError(
+            "Signed in, but the session could not be saved for the next run. "
+            f"Run `{TOOL.name} login` again; if it repeats, run it with -v.",
+            code="session_not_saved",
+        )
+
+
 async def cmd_login(args: argparse.Namespace) -> None:
     from tfl_statement.login import interactive_login
 
+    started = time.time()
     async with cli.session(
         TOOL, args, require_existing=False, headless=False
     ) as browser:
         account = TflAccount(browser, make_site())
         result = await interactive_login(browser, account, timeout_seconds=args.timeout)
-        cli.emit({**result, "profile": str(args.profile)})
+        cookie_file = browser.session_cookie_path
+    # The cookies are saved as the browser closes, so check after the block.
+    check_session_saved(cookie_file, started)
+    cli.emit({**result, "profile": str(args.profile)})
 
 
 def build_parser() -> argparse.ArgumentParser:

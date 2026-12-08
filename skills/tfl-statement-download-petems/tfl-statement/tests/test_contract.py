@@ -75,10 +75,22 @@ def test_card_arg_shapes():
 
 
 def test_parse_cards():
-    cards = contract.parse_cards(
-        [{"value": CARD, "text": " ending in 4321 "}, {"value": None, "text": "x"}]
-    )
+    cards = contract.parse_cards([{"value": CARD, "text": " ending in 4321 "}])
     assert cards == [Card(id=CARD, last4="4321", label="ending in 4321")]
+
+
+@pytest.mark.parametrize(
+    "odd",
+    [{"value": None, "text": "ending in 1111"}, {"value": CARD2}, "junk"],
+)
+def test_odd_options_reject_the_whole_select(odd):
+    good_card = {"value": CARD, "text": "ending in 4321"}
+    with pytest.raises(ContractChangedError) as info:
+        contract.parse_cards([good_card, odd])
+    assert info.value.code == "card_shape_changed"
+    with pytest.raises(ContractChangedError) as info:
+        contract.parse_periods([*PERIOD_OPTIONS, odd])
+    assert info.value.code == "period_shape_changed"
 
 
 def test_parse_cards_refuses_odd_shapes():

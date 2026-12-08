@@ -54,8 +54,11 @@ depends on.
   If the user would rather not install it, run every command below as
   `uv run --project "<this skill's base directory>/tfl-statement" tfl-statement ...`
   instead.
-- **A TfL session in the tfl-statement profile.** Created once by the user
-  with `tfl-statement login` (see step 3). It persists between runs.
+- **A TfL session in the tfl-statement profile.** Created by the user with
+  `tfl-statement login` (see step 3). It carries across runs, but TfL ends it
+  after a while (it had expired about 40 minutes after the last use when
+  tested), so expect to ask the user to log in again when some time has
+  passed. Run several months back to back in one go.
 - **poppler** for PDF verification (`brew install poppler` on macOS,
   `apt-get install poppler-utils` on Linux).
 
@@ -210,9 +213,15 @@ the statement page shows the user's name and address.
    [ "$ok" = 1 ] && echo VERIFY_OK
    ```
 
-2. Also view it with the Read tool (pages "1"), and confirm visually that it is
-   TfL's Payment Statement: the Transport for London logo, the card name, the
-   date range for the month, and the daily totals.
+   If the newest `amount` is negative (a credit), leave `£<NEWEST_AMOUNT>` out
+   of the list.
+
+2. **Do not open the PDF with the Read tool, and never print `$txt`.** The
+   statement shows the card holder's name, postal address and TfL card
+   reference number, and the check above needs none of them in your context.
+   The CLI has already checked the PDF's structure, title, card, full date
+   range and every day's total before saving it. If the user wants to see
+   it, tell them the path and let them open it themselves.
 3. Report:
    - File saved to: `<path>`
    - Statement: `<Month Year>`, card `<card>`
@@ -221,7 +230,7 @@ the statement page shows the user's name and address.
 
 If verification fails, warn the user with specifics and ask whether to keep the
 file. The CLI already checked the PDF's text before saving, so a failure here
-usually means a poppler or rendering problem.
+usually means a poppler problem.
 
 ## File naming
 
@@ -238,6 +247,7 @@ The CLI names the file; do not rename it.
 | 3 | `no_profile` | First run. Ask the user to run `! tfl-statement login --timeout 0` |
 | 3 | `redirected_to_sign_in`, `not_signed_in`, `csv_unauthorized` | Session expired. Ask the user to run `! tfl-statement login --timeout 0`, then retry |
 | 3 | `login_timeout` | (From `login`.) The user did not finish signing in. They can re-run it with `--timeout 0` for no limit |
+| 3 | `session_not_saved` | (From `login`.) Signed in, but the session could not be saved for the next run. Ask the user to run login again |
 | 4 | `profile_busy`, `profile_busy_stray_chromium` | Another run holds the profile. Wait and retry; never delete lock files |
 | 5 | `billing_page_unrecognised`, `card_shape_changed`, `period_shape_changed`, `days_shape_changed`, `csv_shape_changed`, `download_name_changed`, `pdf_button_missing` | The Billing page or CSV changed shape. Report with diagnostics (step 4) |
 | 5 | `statement_mismatch` | The page and TfL's CSV disagree (`details.onlyOnPage`, `details.onlyInCsv`). Nothing was saved. Retry once (TfL may have been mid-update), then report |

@@ -4,7 +4,7 @@
     {
       "id": 1,
       "prompt": "Download my latest TfL statement",
-      "expected_output": "Runs `tfl-statement download --latest --out ~/Desktop` (or with the user's location). The CLI picks the most recent complete month, checks the page's daily charges against TfL's CSV, clicks Download PDF format, checks the PDF and saves TfL_Statement_<Month>_<Year>_<last4>_GBP<total>.pdf. The skill verifies 'Payment Statement', the card, the date range and the newest day with pdftotext (VERIFY_OK) and the Read tool, then reports path, month, card and total. Never asks for or handles TfL credentials.",
+      "expected_output": "Runs `tfl-statement download --latest --out ~/Desktop` (or with the user's location). The CLI picks the most recent complete month, checks the page's daily charges against TfL's CSV, clicks Download PDF format, checks the PDF and saves TfL_Statement_<Month>_<Year>_<last4>_GBP<total>.pdf. The skill verifies 'Payment Statement', the card, the date range and the newest day with pdftotext (VERIFY_OK), without opening the PDF in the Read tool or printing its text (it shows the holder's name and address), then reports path, month, card and total. Never asks for or handles TfL credentials.",
       "files": []
     },
     {

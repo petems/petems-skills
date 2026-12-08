@@ -142,7 +142,18 @@ def _options(raw: Any, field: str) -> list[dict[str, Any]]:
         raise ContractChangedError(
             f"The Billing page has no {field} select", code="billing_page_unrecognised"
         )
-    return [o for o in raw if isinstance(o, dict)]
+    # Every option must have the expected shape: dropping an odd one would
+    # leave an incomplete list that could select the wrong card or month.
+    if not all(
+        isinstance(o, dict)
+        and isinstance(o.get("value"), str)
+        and isinstance(o.get("text"), str)
+        for o in raw
+    ):
+        raise ContractChangedError(
+            f"A {field} option changed shape", code=f"{field}_shape_changed"
+        )
+    return raw
 
 
 def parse_cards(raw: Any) -> list[Card]:
@@ -150,8 +161,6 @@ def parse_cards(raw: Any) -> list[Card]:
     cards = []
     for option in _options(raw, "card"):
         value, text = option.get("value"), option.get("text")
-        if not isinstance(value, str) or not isinstance(text, str):
-            continue
         last4 = _LAST4.search(text)
         if not _CARD_ID.match(value) or not last4:
             raise ContractChangedError(
@@ -166,8 +175,6 @@ def parse_periods(raw: Any) -> list[Period]:
     periods = []
     for option in _options(raw, "period"):
         value, text = option.get("value"), option.get("text")
-        if not isinstance(value, str) or not isinstance(text, str):
-            continue
         if value == LAST_7_DAYS:
             continue
         match = _PERIOD.match(value)

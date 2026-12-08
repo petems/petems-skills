@@ -410,6 +410,17 @@ def test_cli_end_to_end(tmp_path, fake, monkeypatch, capsys):
     assert cli_mod.main(missing) == 6
     assert json.loads(capsys.readouterr().err)["error"] == "statement_not_found"
 
+    # A PDF that fails its checks is never written.
+    fake.pdf_drops_day = True
+    bad_out = tmp_path / "bad"
+    bad = [*base, "download", "--month", "nov", "--card", "4321", "--out", str(bad_out)]
+    assert cli_mod.main(bad) == 7
+    err = json.loads(capsys.readouterr().err)
+    assert err["error"] == "pdf_mismatch" and err["details"]["failed"] == [
+        "hasEveryDay"
+    ]
+    assert not bad_out.exists() or not any(bad_out.iterdir())
+
 
 async def test_late_bound_pdf_handler_is_retried(launched, monkeypatch):
     state, browser = launched

@@ -25,7 +25,12 @@ Card digits, ids and amounts below are placeholders.
   so a fresh process was signed out straight after a successful login. The CLI
   sets `keep_session_cookies=True`, which carries no-expiry cookies across runs
   in `~/.tfl-statement/session-cookies.json` (mode 0600). With that, a second
-  process stayed signed in.
+  process stayed signed in. `login` checks the file was written by its own
+  browser close (`session_not_saved` otherwise), because the shared package
+  only logs a failed save.
+- **The session still expires.** About 40 minutes after the last successful
+  run, the profile redirected to sign-in again. B2C's own cookies did not
+  sign it back in silently.
 - Signed-in marker: every signed-in page has
   `<form action="/HomePage/SignOut" method="post">`. The signed-out home page
   has only a "Sign in" button.

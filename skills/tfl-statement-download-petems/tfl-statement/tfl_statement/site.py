@@ -157,16 +157,28 @@ class TflAccount:
         )
 
     async def _read(self) -> dict[str, Any] | None:
+        """The Billing page's facts, or None while the page is mid-navigation.
+
+        A closed window raises ``browser_closed`` (from ``self.page``, or from
+        :meth:`_browser_failure` if it closes mid-evaluate), so it is never
+        mistaken for a signed-out session.
+        """
+        from patchright.async_api import Error as PlaywrightError
+
+        page = self.page
         try:
-            raw = await self.page.evaluate(
+            raw = await page.evaluate(
                 _READ_BILLING,
                 {
                     "signOut": contract.SIGN_OUT_ACTION,
                     "noHistory": contract.NO_HISTORY_MARKER,
                 },
             )
-        except Exception:
-            return None  # mid-navigation
+        except PlaywrightError as exc:
+            failure = self._browser_failure("reading the Billing page", exc)
+            if failure.code == "browser_closed":
+                raise failure from None
+            return None  # the execution context went away mid-navigation
         return raw if isinstance(raw, dict) else None
 
     # -- session ---------------------------------------------------------

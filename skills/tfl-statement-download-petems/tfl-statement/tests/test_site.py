@@ -63,3 +63,44 @@ def test_read_capped(tmp_path):
         read_capped(big, limit=200)
     assert info.value.code == "pdf_too_large"
     assert info.value.details["bytes"] == 1005
+
+
+class EvalFails:
+    def __init__(self, browser: StubBrowser, close_first: bool) -> None:
+        self.browser, self.close_first = browser, close_first
+
+    async def evaluate(self, *_a, **_k):
+        if self.close_first:
+            self.browser.closed = True
+        raise PlaywrightError("Execution context was destroyed")
+
+
+@pytest.mark.parametrize("close_first", [False, True])
+async def test_read_tells_navigation_from_a_closed_window(close_first):
+    browser = StubBrowser(closed=False)
+    browser._page = EvalFails(browser, close_first)
+    account = TflAccount(browser)
+    if close_first:
+        with pytest.raises(ApiError) as info:
+            await account._read()
+        assert info.value.code == "browser_closed"
+    else:
+        assert await account._read() is None  # mid-navigation: poll again
+
+
+def test_check_session_saved(tmp_path):
+    from skill_browser.errors import NotLoggedInError
+
+    from tfl_statement.cli import check_session_saved
+
+    path = tmp_path / "session-cookies.json"
+    with pytest.raises(NotLoggedInError) as info:
+        check_session_saved(path, 0)
+    assert info.value.code == "session_not_saved"
+    path.write_text("[{}]")
+    check_session_saved(path, path.stat().st_mtime - 1)
+    with pytest.raises(NotLoggedInError):
+        check_session_saved(path, path.stat().st_mtime + 60)  # stale file
+    path.write_text("[]")
+    with pytest.raises(NotLoggedInError):
+        check_session_saved(path, 0)  # saved, but empty

@@ -52,7 +52,10 @@ tfl-statement download --month nov --card 4321
 `--timeout 0` for no limit) while you sign in. It never sees or types your
 password. TfL's sign-in cookies have no expiry date, so Chromium would drop
 them on exit; the CLI keeps them in `~/.tfl-statement/session-cookies.json`
-(mode 0600) so the next run is still signed in.
+(mode 0600) so the next run is still signed in, and `login` fails with
+`session_not_saved` if that file was not written. TfL still ends the session
+after a while (it had expired about 40 minutes after the last use when
+tested), so expect to run `login` again after a gap.
 
 `list` and `download` open a window too; pass `--headless` (or set
 `TFL_STATEMENT_HEADLESS=1`) to hide it. Headless has not been verified against
@@ -76,7 +79,7 @@ is netted off and flagged in `warnings`.
 | ---- | ----- | ------- |
 | 0 | | Success |
 | 2 | | Bad arguments |
-| 3 | `no_profile`, `redirected_to_sign_in`, `not_signed_in`, `csv_unauthorized` | No usable session. Run `tfl-statement login` |
+| 3 | `no_profile`, `redirected_to_sign_in`, `not_signed_in`, `csv_unauthorized`, `session_not_saved` | No usable session. Run `tfl-statement login` |
 | 4 | `profile_busy`, `profile_busy_stray_chromium` | Another `tfl-statement` (or a leftover Chromium) holds the profile |
 | 5 | `*_shape_changed`, `billing_page_unrecognised`, `statement_mismatch`, `wrong_statement`, `wrong_download`, ... | The site changed. See `../references/tfl-contactless-pages.md` |
 | 6 | `no_payments`, `statement_not_found`, `no_complete_month`, `ambiguous_card`, `card_not_found`, `duplicate_last4`, `no_cards` | Nothing (or more than one thing) matches; `details` says what exists |
