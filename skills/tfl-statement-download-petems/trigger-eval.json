@@ -1,0 +1,17 @@
+[
+  {"query": "download my latest TfL statement to the desktop", "should_trigger": true},
+  {"query": "I need my TfL invoice for November for my travel expenses", "should_trigger": true},
+  {"query": "can you grab my contactless tube fares statement for last month as a pdf?", "should_trigger": true},
+  {"query": "get my transport for london receipts for September and October 2026", "should_trigger": true},
+  {"query": "save the TfL payment statement for my visa card ending 4321 to ~/Documents/receipts", "should_trigger": true},
+  {"query": "fetch my tfl travel bill from contactless.tfl.gov.uk", "should_trigger": true},
+  {"query": "I need proof of what I spent on the underground last month for an expense claim", "should_trigger": true},
+  {"query": "/tfl-statement-download-petems november", "should_trigger": true},
+  {"query": "how much is a single tube fare from zone 1 to zone 3?", "should_trigger": false},
+  {"query": "plan a journey from Kings Cross to Heathrow", "should_trigger": false},
+  {"query": "top up my oyster card", "should_trigger": false},
+  {"query": "download my latest Peloton invoice", "should_trigger": false},
+  {"query": "grab my Three phone bill for October", "should_trigger": false},
+  {"query": "is the Elizabeth line running today?", "should_trigger": false},
+  {"query": "claim a refund for a delayed tube journey", "should_trigger": false}
+]
