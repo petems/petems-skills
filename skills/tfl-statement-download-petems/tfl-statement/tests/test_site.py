@@ -104,3 +104,19 @@ def test_check_session_saved(tmp_path):
     path.write_text("[]")
     with pytest.raises(NotLoggedInError):
         check_session_saved(path, 0)  # saved, but empty
+
+
+def test_is_aborted_only_matches_err_aborted():
+    from tfl_statement.site import is_aborted
+
+    aborted = ApiError(
+        "Could not load /x (net::ERR_ABORTED). Check the network.",
+        code="navigation_failed",
+    )
+    other = ApiError(
+        "Could not load /x (net::ERR_NAME_NOT_RESOLVED). Check the network.",
+        code="navigation_failed",
+    )
+    timeout = ApiError("Timed out loading /x", code="navigation_timeout")
+    assert is_aborted(aborted)
+    assert not is_aborted(other) and not is_aborted(timeout)

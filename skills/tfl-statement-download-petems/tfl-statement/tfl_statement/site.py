@@ -39,6 +39,7 @@ PAGE_TIMEOUT_SECONDS = 25.0
 SSO_BOUNCE_SECONDS = 10.0
 CSV_TIMEOUT_MS = 20_000
 LOAD_WAIT_MS = 15_000
+ABORT_RETRY_SECONDS = 1.0
 # A first click can land before the handler is bound, so one retry.
 DOWNLOAD_ATTEMPTS_MS = (10_000, 20_000)
 
@@ -148,13 +149,29 @@ class TflAccount:
             self._listening = True
 
     async def goto(self, page: Any, url: str) -> None:
-        await nav.goto(
-            page,
-            url,
-            tool=contract.TOOL_NAME,
-            barrier=self.site.barrier,
-            timeout_ms=NAV_TIMEOUT_MS,
-        )
+        """Navigate, retrying once if the load is aborted.
+
+        The first Billing load after a fresh login failed once with
+        ``net::ERR_ABORTED`` (live, 2026-12-08): something else navigated
+        the page mid-load, and the same command then succeeded on every
+        retry. Only that error is retried; any other failure, or a second
+        abort, is raised as before.
+        """
+        for attempt in range(2):
+            try:
+                await nav.goto(
+                    page,
+                    url,
+                    tool=contract.TOOL_NAME,
+                    barrier=self.site.barrier,
+                    timeout_ms=NAV_TIMEOUT_MS,
+                )
+                return
+            except ApiError as exc:
+                if attempt or not is_aborted(exc):
+                    raise
+                logger.info("Navigation was aborted; retrying once")
+                await asyncio.sleep(ABORT_RETRY_SECONDS)
 
     async def _read(self) -> dict[str, Any] | None:
         """The Billing page's facts, or None while the page is mid-navigation.
@@ -421,3 +438,12 @@ def read_capped(path: Path, limit: int = DEFAULT_MAX_BYTES) -> bytes:
             bytes=path.stat().st_size,
         )
     return data
+
+
+def is_aborted(exc: ApiError) -> bool:
+    """A navigation that another navigation (or a 204) cut short.
+
+    ``skill_browser.nav.goto`` names the ``net::`` code in its message and
+    nowhere else, so this reads it there.
+    """
+    return exc.code == "navigation_failed" and "net::ERR_ABORTED" in str(exc)

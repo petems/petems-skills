@@ -34,6 +34,10 @@ Card digits, ids and amounts below are placeholders.
 - Signed-in marker: every signed-in page has
   `<form action="/HomePage/SignOut" method="post">`. The signed-out home page
   has only a "Sign in" button.
+- The first Billing load after a fresh login once failed with
+  `net::ERR_ABORTED` (something navigated the page mid-load), and every
+  retry of the same command worked. The CLI retries an aborted navigation
+  once by itself; a second abort is reported as `navigation_failed`.
 - The Billing page's card select is a second signal: signed out, the page
   redirects to B2C, so it only renders for a session. `login` accepts either
   signal, and starts on the Billing page so it can see the select. A normal

@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from skill_browser.browser import open_profile
 from skill_browser.errors import (
+    ApiError,
     ContractChangedError,
     NotFoundError,
     NotLoggedInError,
@@ -153,6 +154,8 @@ class FakeTfl:
         self.no_download = False
         self.handler_delay_ms = 0
         self.drop_sign_out_form = False
+        self.abort_billing = 0  # answer this many Billing loads with a 204
+        self.billing_loads = 0
 
     @property
     def site(self) -> Site:
@@ -196,6 +199,11 @@ def make_handler(state: FakeTfl):
                     b'<form action="/HomePage/SignOut" method="post"></form>Welcome back',
                 )
             if url.path == "/NewStatements/Billing":
+                state.billing_loads += 1
+                if state.abort_billing:
+                    # Chromium reports a 204 to a navigation as net::ERR_ABORTED.
+                    state.abort_billing -= 1
+                    return self.send(204)
                 card = query.get("CardDisplayId", CARD1)
                 period = query.get("Period", "7")
                 if period == "7":
@@ -496,3 +504,25 @@ def test_cli_missing_sign_out_form_exits_5_with_diagnostics(
     err = json.loads(capsys.readouterr().err)
     assert err["error"] == "signed_in_marker_missing"
     assert Path(err["details"]["diagnostics"]["network_log"]).exists()
+
+
+async def test_aborted_navigation_is_retried_once(launched, monkeypatch):
+    state, browser = launched
+    monkeypatch.setattr(site_mod, "ABORT_RETRY_SECONDS", 0.1)
+    state.abort_billing = 1
+    account = TflAccount(browser, state.site)
+    billing = await account.open_billing()
+    assert [c.last4 for c in billing.cards] == ["4321", "1111"]
+    assert state.billing_loads == 2
+
+
+async def test_second_abort_is_reported(launched, monkeypatch):
+    state, browser = launched
+    monkeypatch.setattr(site_mod, "ABORT_RETRY_SECONDS", 0.1)
+    state.abort_billing = 2
+    account = TflAccount(browser, state.site)
+    with pytest.raises(ApiError) as info:
+        await account.open_billing()
+    assert info.value.code == "navigation_failed"
+    assert "ERR_ABORTED" in str(info.value)
+    assert state.billing_loads == 2  # one retry, no more
