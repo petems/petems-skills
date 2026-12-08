@@ -135,7 +135,13 @@ async def cmd_login(args: argparse.Namespace) -> None:
         TOOL, args, require_existing=False, headless=False
     ) as browser:
         account = TflAccount(browser, make_site())
-        result = await interactive_login(browser, account, timeout_seconds=args.timeout)
+        account.start_recording()
+        async with cli.diagnose_on_error(
+            TOOL, args, lambda: account.page, account.network, screenshot=False
+        ):
+            result = await interactive_login(
+                browser, account, timeout_seconds=args.timeout
+            )
         cookie_file = browser.session_cookie_path
     # The cookies are saved as the browser closes, so check after the block.
     check_session_saved(cookie_file, started)

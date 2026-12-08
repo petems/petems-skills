@@ -34,6 +34,12 @@ Card digits, ids and amounts below are placeholders.
 - Signed-in marker: every signed-in page has
   `<form action="/HomePage/SignOut" method="post">`. The signed-out home page
   has only a "Sign in" button.
+- The Billing page's card select is a second signal: signed out, the page
+  redirects to B2C, so it only renders for a session. `login` accepts either
+  signal, and starts on the Billing page so it can see the select. A normal
+  run that finds the card select without the sign-out form exits 5 with
+  `signed_in_marker_missing` (and diagnostics), rather than asking for a
+  login that could never satisfy the old marker.
 
 ## Billing page (payment history)
 

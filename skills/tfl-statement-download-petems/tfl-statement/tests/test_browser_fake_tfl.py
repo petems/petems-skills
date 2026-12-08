@@ -34,6 +34,7 @@ from skill_browser.errors import (
 from tfl_statement import cli as cli_mod
 from tfl_statement import contract
 from tfl_statement import site as site_mod
+from tfl_statement.login import interactive_login
 from tfl_statement.site import Site, TflAccount
 
 pytestmark = pytest.mark.browser
@@ -125,8 +126,13 @@ def billing_html(card: str, period: str, state: FakeTfl) -> str:
           document.body.appendChild(a); a.click();
         }}), {state.handler_delay_ms});
         </script>"""
+    sign_out = (
+        ""
+        if state.drop_sign_out_form
+        else '<form action="/HomePage/SignOut" method="post"><button>Sign out</button></form>'
+    )
     return f"""<!doctype html><html><body>
-    <form action="/HomePage/SignOut" method="post"><button>Sign out</button></form>
+    {sign_out}
     <div id="CybotCookiebotDialog" style="position:fixed;inset:0;z-index:9999;background:#fff8">
       Your cookie settings</div>
     <h2>Journey &amp; payment history</h2>
@@ -146,6 +152,7 @@ class FakeTfl:
         self.pdf_drops_day = False
         self.no_download = False
         self.handler_delay_ms = 0
+        self.drop_sign_out_form = False
 
     @property
     def site(self) -> Site:
@@ -432,3 +439,60 @@ async def test_late_bound_pdf_handler_is_retried(launched, monkeypatch):
     statement = await _statement(account)
     data = await account.download_pdf(statement)
     contract.check_pdf(data, statement.name, statement.period, statement.days)
+
+
+async def test_missing_sign_out_form_is_a_site_change_not_a_login(launched):
+    """TfL moving its sign-out form must not send the user round a login loop."""
+    state, browser = launched
+    state.drop_sign_out_form = True
+    account = TflAccount(browser, state.site)
+    started = time.monotonic()
+    with pytest.raises(ContractChangedError) as info:
+        await account.open_billing()
+    assert info.value.code == "signed_in_marker_missing"
+    assert time.monotonic() - started < 10  # at once, not after the page timeout
+    # The card list still counts as a session, so a login poll succeeds.
+    assert await account.is_signed_in() is True
+
+
+async def test_login_with_missing_sign_out_form_reports_the_change(launched):
+    state, browser = launched
+    state.drop_sign_out_form = True
+    account = TflAccount(browser, state.site)
+    started = time.monotonic()
+    with pytest.raises(ContractChangedError) as info:
+        await interactive_login(browser, account, timeout_seconds=30)
+    assert info.value.code == "signed_in_marker_missing"
+    assert time.monotonic() - started < 15  # accepted, not waited out
+
+
+def test_cli_missing_sign_out_form_exits_5_with_diagnostics(
+    tmp_path, fake, monkeypatch, capsys
+):
+    home = tmp_path / "home"
+
+    async def seed_profile():
+        cm = open_profile(
+            home / "profile",
+            tool="tfl-statement",
+            headless=True,
+            executable_path=_chrome(),
+            require_existing=False,
+        )
+        browser = await cm.__aenter__()
+        await browser.context.add_cookies([_cookie(fake)])
+        await cm.__aexit__(None, None, None)
+
+    try:
+        asyncio.run(seed_profile())
+    except Exception as exc:
+        pytest.skip(f"Chromium unavailable: {exc}")
+    monkeypatch.setattr(cli_mod, "make_site", lambda: fake.site)
+    fake.drop_sign_out_form = True
+    base = ["--home", str(home), "--headless"]
+    if _chrome():
+        base += ["--chrome-path", _chrome()]
+    assert cli_mod.main([*base, "list"]) == 5
+    err = json.loads(capsys.readouterr().err)
+    assert err["error"] == "signed_in_marker_missing"
+    assert Path(err["details"]["diagnostics"]["network_log"]).exists()

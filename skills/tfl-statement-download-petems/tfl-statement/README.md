@@ -81,7 +81,7 @@ is netted off and flagged in `warnings`.
 | 2 | | Bad arguments |
 | 3 | `no_profile`, `redirected_to_sign_in`, `not_signed_in`, `csv_unauthorized`, `session_not_saved` | No usable session. Run `tfl-statement login` |
 | 4 | `profile_busy`, `profile_busy_stray_chromium` | Another `tfl-statement` (or a leftover Chromium) holds the profile |
-| 5 | `*_shape_changed`, `billing_page_unrecognised`, `statement_mismatch`, `wrong_statement`, `wrong_download`, ... | The site changed. See `../references/tfl-contactless-pages.md` |
+| 5 | `*_shape_changed`, `billing_page_unrecognised`, `signed_in_marker_missing`, `statement_mismatch`, `wrong_statement`, `wrong_download`, ... | The site changed. See `../references/tfl-contactless-pages.md` |
 | 6 | `no_payments`, `statement_not_found`, `no_complete_month`, `ambiguous_card`, `card_not_found`, `duplicate_last4`, `no_cards` | Nothing (or more than one thing) matches; `details` says what exists |
 | 7 | `pdf_mismatch`, `no_download`, `download_failed`, `pdf_not_pdf`, `pdf_too_small`, `pdf_too_large` | The PDF was missing or not this statement |
 | 8 | `browser_shutdown_unconfirmed` | Chromium may still be running on the profile |

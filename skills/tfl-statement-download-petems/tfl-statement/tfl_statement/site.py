@@ -184,11 +184,17 @@ class TflAccount:
     # -- session ---------------------------------------------------------
 
     async def is_signed_in(self) -> bool:
-        """One login poll: any page on the contactless site with a sign-out form."""
+        """One login poll: a contactless page with a sign-out form or a card list.
+
+        Signed out, the Billing page redirects to B2C, so its card select is
+        proof of a session too. Accepting it here means a change to the
+        sign-out form cannot trap the human in an endless login; the
+        :meth:`open_billing` that follows login reports the change instead.
+        """
         if not self.site.is_site_url(self.page.url):
             return False
         raw = await self._read()
-        return bool(raw and raw.get("signedIn"))
+        return bool(raw and (raw.get("signedIn") or raw.get("cards") is not None))
 
     # -- Billing page ----------------------------------------------------
 
@@ -215,7 +221,7 @@ class TflAccount:
                 )
             if self.site.is_site_url(page.url):
                 raw = await self._read()
-                if raw and raw.get("signedIn") and raw.get("cards") is not None:
+                if raw and raw.get("cards") is not None:
                     break
             await asyncio.sleep(0.5)
         else:
@@ -228,6 +234,16 @@ class TflAccount:
                 f"The Billing page never loaded signed in. Run `{contract.TOOL_NAME} login`.",
                 code="not_signed_in",
                 host=contract.host_of(page.url),
+            )
+
+        if not raw.get("signedIn"):
+            # The card list only renders for a session, so the session is
+            # fine and the marker moved. Telling the user to log in again
+            # would loop forever; this is a site change, with diagnostics.
+            raise ContractChangedError(
+                "The Billing page shows its card list but not the sign-out form "
+                f"({contract.SIGN_OUT_ACTION}) the CLI uses to recognise a session.",
+                code="signed_in_marker_missing",
             )
 
         def selected(options: Any) -> str | None:

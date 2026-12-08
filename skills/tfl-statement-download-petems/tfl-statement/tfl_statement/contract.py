@@ -30,7 +30,6 @@ TOOL_NAME = "tfl-statement"
 
 BASE_URL = "https://contactless.tfl.gov.uk"
 AUTH_HOST = "account.tfl.gov.uk"
-DASHBOARD_PATH = "/Dashboard"
 BILLING_PATH = "/NewStatements/Billing"
 CSV_PATH = "/NewStatements/DownloadBillingCsv"
 # Every signed-in page has this form; the signed-out home page does not.

@@ -249,6 +249,7 @@ The CLI names the file; do not rename it.
 | 3 | `login_timeout` | (From `login`.) The user did not finish signing in. They can re-run it with `--timeout 0` for no limit |
 | 3 | `session_not_saved` | (From `login`.) Signed in, but the session could not be saved for the next run. Ask the user to run login again |
 | 4 | `profile_busy`, `profile_busy_stray_chromium` | Another run holds the profile. Wait and retry; never delete lock files |
+| 5 | `signed_in_marker_missing` | Signed in, but TfL moved the sign-out form the CLI looks for. Do not ask the user to log in again (it would not help). Report with diagnostics (step 4) |
 | 5 | `billing_page_unrecognised`, `card_shape_changed`, `period_shape_changed`, `days_shape_changed`, `csv_shape_changed`, `download_name_changed`, `pdf_button_missing` | The Billing page or CSV changed shape. Report with diagnostics (step 4) |
 | 5 | `statement_mismatch` | The page and TfL's CSV disagree (`details.onlyOnPage`, `details.onlyInCsv`). Nothing was saved. Retry once (TfL may have been mid-update), then report |
 | 5 | `wrong_statement`, `wrong_period`, `wrong_download`, `invalid_identifier` | The page or download was for a different card or month. Nothing was saved. Report |

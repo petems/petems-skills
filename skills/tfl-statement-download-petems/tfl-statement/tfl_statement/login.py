@@ -2,7 +2,8 @@
 
 The waiting, polling and narration are skill_browser's. What is TfL-specific
 is the acceptance check: a page on contactless.tfl.gov.uk carrying the
-sign-out form, which only signed-in pages have. Sign-in itself happens on
+sign-out form, which only signed-in pages have, or the Billing page's card
+list, which TfL only renders for a session. Sign-in itself happens on
 TfL's Azure AD B2C pages at account.tfl.gov.uk.
 """
 
@@ -22,7 +23,9 @@ async def interactive_login(
     already = await human_login(
         browser,
         tool=contract.TOOL_NAME,
-        start_url=account.site.base_url + contract.DASHBOARD_PATH,
+        # The Billing page, not the Dashboard: B2C returns to it, and its card
+        # list is a second sign-in signal if the sign-out form ever changes.
+        start_url=account.site.base_url + contract.billing_path(),
         check=account.is_signed_in,
         timeout_seconds=timeout_seconds,
         goto=account.goto,
