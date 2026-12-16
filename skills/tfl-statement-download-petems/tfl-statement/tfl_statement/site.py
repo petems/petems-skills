@@ -143,6 +143,18 @@ class TflAccount:
     def page(self) -> Any:
         return self.browser.page
 
+    def diagnostic_page(self) -> Any:
+        """The page, or ``None`` once the window is gone.
+
+        ``self.page`` raises ``browser_closed`` when the user closes the
+        window; diagnostics must still write the request log then, and
+        ``capture`` records a ``None`` page path when it cannot read one.
+        """
+        try:
+            return self.browser.page
+        except ApiError:
+            return None
+
     def start_recording(self) -> None:
         if not self._listening:
             self.browser.context.on("response", self.network.on_response)

@@ -313,6 +313,22 @@ def jspdf(*lines: str) -> bytes:
         + ") Tj ET"
         for s in lines
     )
+    stream = body.encode("latin-1")
+    return (
+        b"%PDF-1.3\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+        b"3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\n"
+        b"4 0 obj << /Length "
+        + str(len(stream)).encode()
+        + b" >>\nstream\n"
+        + stream
+        + b"\nendstream\nendobj\n%%EOF\n"
+    )
+
+
+def loose_pdf(*lines: str) -> bytes:
+    """The right objects, but the page has no /Contents and the text is loose."""
+    body = "\n".join(f"BT ({s}) Tj ET" for s in lines)
     return (
         b"%PDF-1.3\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
         b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
@@ -410,7 +426,23 @@ def test_check_pdf_refuses_text_without_document_structure():
     )
     with pytest.raises(PdfInvalidError) as info:
         contract.check_pdf(raw, NAME, NOV, DAYS)
-    assert info.value.details["failed"] == ["hasStructure"]
+    assert info.value.details["failed"][0] == "hasStructure"
+
+
+def test_check_pdf_refuses_text_outside_page_content():
+    with pytest.raises(PdfInvalidError) as info:
+        contract.check_pdf(loose_pdf(*GOOD), NAME, NOV, DAYS)
+    assert info.value.details["failed"][:2] == ["hasStructure", "hasText"]
+
+
+def test_page_contents_follows_each_page_to_its_stream():
+    assert contract.page_contents(jspdf("a")) == [
+        b"BT /F1 10 Tf 1 0 0 1 40 700 Tm (a) Tj ET"
+    ]
+    assert contract.page_contents(loose_pdf("a")) is None
+    # /Contents naming an object that is not a stream.
+    broken = jspdf("a").replace(b"/Contents 4 0 R", b"/Contents 9 0 R")
+    assert contract.page_contents(broken) is None
 
 
 def test_download_name_card_is_letters_and_spaces_only():

@@ -174,8 +174,10 @@ Two live traps (2026-12-08):
 What the CLI checks in the PDF (jsPDF writes text uncompressed, one
 `(string) Tj` per line, so this works without poppler):
 
-- a readable document: a `/Type /Catalog`, a `/Type /Pages` tree, at least
-  one `/Type /Page`, and a final `%%EOF`
+- a readable document: a `/Type /Catalog`, a `/Type /Pages` tree, a final
+  `%%EOF`, and at least one `/Type /Page` whose `/Contents` names a `stream`
+  object (jsPDF writes `/Contents 4 0 R`). Every check below reads only the
+  text in those page streams, so text drawn outside a page does not count
 - the title `Payment Statement`
 - the card name `Visa - 4321` (the scheme name must be letters and spaces)
 - the full date range, `01/11/2026 to 30/11/2026`, with the calendar month

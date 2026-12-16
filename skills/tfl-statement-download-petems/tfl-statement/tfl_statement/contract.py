@@ -475,14 +475,46 @@ def pdf_strings(data: bytes) -> list[str]:
 _STRUCTURE = (
     re.compile(rb"/Type\s*/Catalog\b"),
     re.compile(rb"/Type\s*/Pages\b"),
-    re.compile(rb"/Type\s*/Page\b"),
     re.compile(rb"%%EOF\s*$"),
 )
+_OBJECT = re.compile(rb"(?<![0-9])(\d+)\s+(\d+)\s+obj\b(.*?)\bendobj\b", re.S)
+_PAGE = re.compile(rb"/Type\s*/Page\b")  # \b keeps /Pages out
+_CONTENTS = re.compile(rb"/Contents\s*(\[[^\]]*\]|\d+\s+\d+\s+R)")
+_REF = re.compile(rb"(\d+)\s+(\d+)\s+R")
+_STREAM = re.compile(rb"\bstream\r?\n(.*?)\r?\n?endstream\b", re.S)
+
+
+def page_contents(data: bytes) -> list[bytes] | None:
+    """Each page's content streams, in file order, or ``None`` if unreadable.
+
+    jsPDF writes every page as ``/Type /Page ... /Contents 4 0 R`` with the
+    referenced object an uncompressed ``stream``. Text drawn anywhere else
+    is not on a page, so it does not count. ``None`` when there is no page,
+    or a page has no ``/Contents`` or names an object that is not a stream.
+    """
+    objects = {
+        (int(m.group(1)), int(m.group(2))): m.group(3) for m in _OBJECT.finditer(data)
+    }
+    pages = [body for body in objects.values() if _PAGE.search(body)]
+    if not pages:
+        return None
+    streams: list[bytes] = []
+    for page in pages:
+        contents = _CONTENTS.search(page)
+        refs = _REF.findall(contents.group(1)) if contents else []
+        if not refs:
+            return None
+        for num, gen in refs:
+            stream = _STREAM.search(objects.get((int(num), int(gen)), b""))
+            if stream is None:
+                return None
+            streams.append(stream.group(1))
+    return streams
 
 
 def has_pdf_structure(data: bytes) -> bool:
-    """A catalog, a page tree, at least one page, and a final ``%%EOF``."""
-    return all(p.search(data) for p in _STRUCTURE)
+    """A catalog, a page tree, pages whose content streams exist, a final ``%%EOF``."""
+    return all(p.search(data) for p in _STRUCTURE) and page_contents(data) is not None
 
 
 def date_range_text(period: Period) -> str:
@@ -507,7 +539,9 @@ def daily_headings(strings: list[str]) -> Counter[tuple[str, str]]:
 def pdf_checks(
     data: bytes, name: DownloadName, period: Period, days: list[Day]
 ) -> dict[str, bool]:
-    strings = pdf_strings(data)
+    # Only text drawn on a page counts, so stray operators outside the
+    # pages' content streams cannot make a broken file pass.
+    strings = pdf_strings(b"\n".join(page_contents(data) or []))
     expected_range = date_range_text(period)
     expected_days = Counter((d.date, d.display) for d in days)
     return {

@@ -44,7 +44,7 @@ async def cmd_list(args: argparse.Namespace) -> None:
         account = TflAccount(browser, make_site())
         account.start_recording()
         async with cli.diagnose_on_error(
-            TOOL, args, lambda: account.page, account.network, screenshot=False
+            TOOL, args, account.diagnostic_page, account.network, screenshot=False
         ):
             billing = await account.open_billing()
             cli.emit(
@@ -64,7 +64,7 @@ async def cmd_download(args: argparse.Namespace) -> None:
         async with cli.diagnose_on_error(
             TOOL,
             args,
-            lambda: account.page,
+            account.diagnostic_page,
             account.network,
             # The statement page shows the card holder's name and address.
             screenshot=False,
@@ -137,7 +137,7 @@ async def cmd_login(args: argparse.Namespace) -> None:
         account = TflAccount(browser, make_site())
         account.start_recording()
         async with cli.diagnose_on_error(
-            TOOL, args, lambda: account.page, account.network, screenshot=False
+            TOOL, args, account.diagnostic_page, account.network, screenshot=False
         ):
             result = await interactive_login(
                 browser, account, timeout_seconds=args.timeout

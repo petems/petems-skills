@@ -120,3 +120,23 @@ def test_is_aborted_only_matches_err_aborted():
     timeout = ApiError("Timed out loading /x", code="navigation_timeout")
     assert is_aborted(aborted)
     assert not is_aborted(other) and not is_aborted(timeout)
+
+
+async def test_closed_window_still_writes_the_request_log(tmp_path):
+    import argparse
+
+    from skill_browser import cli
+
+    from tfl_statement.cli import TOOL
+
+    account = TflAccount(StubBrowser(closed=True))
+    assert account.diagnostic_page() is None
+    args = argparse.Namespace(home=tmp_path)
+    with pytest.raises(ApiError) as info:
+        async with cli.diagnose_on_error(
+            TOOL, args, account.diagnostic_page, account.network, screenshot=False
+        ):
+            account.page
+    assert info.value.code == "browser_closed"
+    log = info.value.details["diagnostics"]["network_log"]
+    assert (tmp_path / "diagnostics").exists() and log.endswith(".json")

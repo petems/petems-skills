@@ -117,8 +117,10 @@ def billing_html(card: str, period: str, state: FakeTfl) -> str:
           const lines = {json.dumps(lines)};
           let pdf = '%PDF-1.3\\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\\n' +
             '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\\n' +
-            '3 0 obj << /Type /Page /Parent 2 0 R >> endobj\\n';
-          for (const s of lines) pdf += 'BT /F1 10 Tf (' + s + ') Tj ET\\n';
+            '3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\\n';
+          let text = '';
+          for (const s of lines) text += 'BT /F1 10 Tf (' + s + ') Tj ET\\n';
+          pdf += '4 0 obj << /Length ' + text.length + ' >>\\nstream\\n' + text + 'endstream\\nendobj\\n';
           pdf += '% ' + 'x'.repeat(6000) + '\\n%%EOF';
           const bytes = Uint8Array.from(pdf, c => c.charCodeAt(0));
           const a = document.createElement('a');
