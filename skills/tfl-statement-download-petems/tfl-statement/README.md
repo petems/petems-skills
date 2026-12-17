@@ -70,9 +70,11 @@ never printed or accepted.
 `download` writes `TfL_Statement_<Month>_<Year>_<last4>_GBP<total>.pdf` (mode
 0600, atomically), refuses to replace an existing file unless given
 `--overwrite`, and prints `{path, bytes, month, year, card, total, currency,
-days, warnings}`. `total` and `days` come from TfL's CSV. A month with a refund
-(a positive CSV amount) is refused with `csv_credit_unverified`, because how TfL
-shows refunds has not been seen.
+days, warnings}`. `total` and `days` come from TfL's CSV. A month whose CSV has a
+positive amount is refused with `csv_credit_unverified`. That amount may be a
+refund or a change in TfL's sign convention; neither has been seen, and the CLI
+cannot tell them apart, so it saves nothing rather than guess. Download that
+month by hand from the TfL site.
 
 ## Exit codes
 

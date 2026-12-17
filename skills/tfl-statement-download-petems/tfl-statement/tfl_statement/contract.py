@@ -390,8 +390,8 @@ def parse_csv(text: Any, period: Period) -> list[Day]:
             )
         if not match.group(1) and _pence(match):
             raise ContractChangedError(
-                "TfL's CSV statement has a positive amount; refunds are not "
-                "supported until how TfL shows them has been seen",
+                "TfL's CSV statement has a positive amount (a refund, or a change "
+                "in TfL's sign convention); neither is supported until seen live",
                 code="csv_credit_unverified",
                 date=date,
             )

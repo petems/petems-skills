@@ -249,7 +249,7 @@ The CLI names the file; do not rename it.
 | 5 | `signed_in_marker_missing` | Signed in, but TfL moved the sign-out form the CLI looks for. Do not ask the user to log in again (it would not help). Report with diagnostics (step 4) |
 | 5 | `billing_page_unrecognised`, `card_shape_changed`, `period_shape_changed`, `days_shape_changed`, `csv_shape_changed`, `download_name_changed`, `pdf_button_missing` | The Billing page or CSV changed shape. Report with diagnostics (step 4) |
 | 5 | `statement_mismatch` | The page and TfL's CSV disagree (`details.onlyOnPage`, `details.onlyInCsv`). Nothing was saved. Retry once (TfL may have been mid-update), then report |
-| 5 | `csv_credit_unverified` | The month has a refund (a positive CSV amount on `details.date`), which is not supported yet. Nothing was saved. Ask the user to download this month by hand from the TfL site, and report it |
+| 5 | `csv_credit_unverified` | TfL's CSV has a positive amount on `details.date`. It may be a refund or a change in TfL's sign convention; the CLI cannot tell which, so do not call it either. Nothing was saved. Ask the user to download this month by hand from the TfL site, and report it |
 | 5 | `wrong_statement`, `wrong_period`, `wrong_download`, `invalid_identifier` | The page or download was for a different card or month. Nothing was saved. Report |
 | 6 | `no_payments` | No charges that month. Offer another month |
 | 6 | `statement_not_found` | Show `details.available` and ask the user to pick |
