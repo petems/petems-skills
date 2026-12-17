@@ -213,8 +213,21 @@ def test_parse_csv():
         Day("27/11/2026", 220),
     ]
     assert contract.total_pence(days) == 3320
-    refund = contract.parse_csv("Date,Daily Charge (GBP)\n10/11/2026,2.20\n", NOV)
-    assert refund == [Day("10/11/2026", -220)]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        # A refund among charges.
+        "09/11/2026,-15.50\n10/11/2026,2.20\n",
+        # TfL flipping to positive charges.
+        "09/11/2026,15.50\n13/11/2026,15.50\n27/11/2026,2.20\n",
+    ],
+)
+def test_parse_csv_refuses_positive_amounts(rows):
+    with pytest.raises(ContractChangedError) as info:
+        contract.parse_csv("Date,Daily Charge (GBP)\n" + rows, NOV)
+    assert info.value.code == "csv_credit_unverified"
 
 
 @pytest.mark.parametrize(
@@ -282,16 +295,18 @@ def test_filename_and_warnings():
     assert contract.format_pence(-5) == "-0.05"
     assert contract.sanity_warnings(NOV, [Day("09/11/2026", 1550)]) == []
     assert "partial" in contract.sanity_warnings(DEC, [])[0]
-    credit = contract.sanity_warnings(NOV, [Day("09/11/2026", -220)])
-    assert len(credit) == 1 and "credits" in credit[0]
 
 
-def test_credit_nets_off_the_total():
-    charges = contract.parse_csv(
-        "Date,Daily Charge (GBP)\n09/11/2026,-15.50\n10/11/2026,2.20\n", NOV
-    )
-    assert contract.total_pence(charges) == 1330
-    assert contract.statement_filename(card(), NOV, 1330).endswith("_GBP13.30.pdf")
+def test_check_days_compares_signs():
+    # A page amount shown as negative does not match a CSV charge.
+    page = [
+        Day("09/11/2026", 1550),
+        Day("13/11/2026", 1550),
+        Day("27/11/2026", -220),
+    ]
+    with pytest.raises(ContractChangedError) as info:
+        contract.check_days(page, contract.parse_csv(CSV, NOV))
+    assert info.value.code == "statement_mismatch"
 
 
 def test_date_key_orders_by_calendar():

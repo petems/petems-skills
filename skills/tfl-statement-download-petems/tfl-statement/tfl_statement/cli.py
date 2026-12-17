@@ -80,7 +80,7 @@ async def cmd_download(args: argparse.Namespace) -> None:
                 200, "", data, min_bytes=PDF_MIN_BYTES, check_content_type=False
             )
             contract.check_pdf(data, statement.name, period, statement.days)
-            # Totals come from TfL's signed CSV, so a credit is netted off.
+            # Totals come from TfL's CSV, which parse_csv limits to charges.
             total = contract.total_pence(statement.charges)
             path = out_dir / contract.statement_filename(card, period, total)
             write_private_atomic(path, data, overwrite=args.overwrite)

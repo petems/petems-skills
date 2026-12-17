@@ -128,11 +128,13 @@ Date,Daily Charge (GBP)
   the page (same origin, `redirect: 'manual'`, so a sign-in bounce shows as
   status 0) and checks the page's days and amounts match it exactly, as a
   multiset. Disagreement is `statement_mismatch` (exit 5).
-- How a refund appears is not yet observed. The parser takes a positive CSV
-  value as a credit, and the comparison uses amounts without sign, because
-  the page shows none. The CLI reports `total` and `days` from the signed
-  CSV, so a credit is netted off rather than counted as a charge, and adds a
-  warning.
+- How a refund appears is not yet observed. The page shows amounts without
+  a sign, so it cannot tell a refund from a charge, and a positive CSV value
+  could equally mean TfL flipped its sign convention. Either way a guess
+  could put a wrong total in the filename, so the CLI refuses any positive
+  CSV amount with `csv_credit_unverified` (exit 5) and saves nothing. The
+  page and CSV are compared with signs. When a refund month is seen live,
+  record its page and CSV here and add support.
 
 ## PDF statement
 

@@ -123,7 +123,7 @@ On success it prints one JSON object on stdout:
 
 `days` is newest first; `total` is the net charge from TfL's CSV. Keep
 `card`, `total` and the first `days` entry for step 5. Mention any `warnings`
-to the user (a partial current month, or credits netted off the total).
+to the user (a partial current month).
 
 To see what exists without downloading, `tfl-statement list` prints
 `{"cards": [{last4, label}], "periods": [{value, month, year, current}]}`,
@@ -213,9 +213,6 @@ the statement page shows the user's name and address.
    [ "$ok" = 1 ] && echo VERIFY_OK
    ```
 
-   If the newest `amount` is negative (a credit), leave `£<NEWEST_AMOUNT>` out
-   of the list.
-
 2. **Do not open the PDF with the Read tool, and never print `$txt`.** The
    statement shows the card holder's name, postal address and TfL card
    reference number, and the check above needs none of them in your context.
@@ -252,6 +249,7 @@ The CLI names the file; do not rename it.
 | 5 | `signed_in_marker_missing` | Signed in, but TfL moved the sign-out form the CLI looks for. Do not ask the user to log in again (it would not help). Report with diagnostics (step 4) |
 | 5 | `billing_page_unrecognised`, `card_shape_changed`, `period_shape_changed`, `days_shape_changed`, `csv_shape_changed`, `download_name_changed`, `pdf_button_missing` | The Billing page or CSV changed shape. Report with diagnostics (step 4) |
 | 5 | `statement_mismatch` | The page and TfL's CSV disagree (`details.onlyOnPage`, `details.onlyInCsv`). Nothing was saved. Retry once (TfL may have been mid-update), then report |
+| 5 | `csv_credit_unverified` | The month has a refund (a positive CSV amount on `details.date`), which is not supported yet. Nothing was saved. Ask the user to download this month by hand from the TfL site, and report it |
 | 5 | `wrong_statement`, `wrong_period`, `wrong_download`, `invalid_identifier` | The page or download was for a different card or month. Nothing was saved. Report |
 | 6 | `no_payments` | No charges that month. Offer another month |
 | 6 | `statement_not_found` | Show `details.available` and ask the user to pick |

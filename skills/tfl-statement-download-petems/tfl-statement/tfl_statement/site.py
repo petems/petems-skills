@@ -127,7 +127,7 @@ class Statement:
     period: Period
     name: DownloadName
     days: list[Day]  # as the page (and so the PDF) shows them: unsigned
-    charges: list[Day]  # TfL's CSV, signed: a credit is negative
+    charges: list[Day]  # TfL's CSV; parse_csv refuses anything but charges
 
 
 class TflAccount:

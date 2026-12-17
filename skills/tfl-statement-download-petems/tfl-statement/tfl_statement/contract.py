@@ -274,7 +274,7 @@ def select_period(
 @dataclass(frozen=True)
 class Day:
     date: str  # dd/mm/yyyy, as printed
-    pence: int  # charged; negative for a credit
+    pence: int  # charged, in pence
 
     @property
     def display(self) -> str:
@@ -334,7 +334,13 @@ def parse_page_days(raw: Any, period: Period) -> list[Day]:
 
 
 def parse_csv(text: Any, period: Period) -> list[Day]:
-    """TfL's CSV statement. Charges are negative there; a ``Day`` holds them positive."""
+    """TfL's CSV statement. Charges are negative there; a ``Day`` holds them positive.
+
+    A positive amount would be a refund, or TfL flipping its sign convention.
+    Neither has been seen live, and either way the page (which shows amounts
+    unsigned) cannot tell them apart, so a positive amount is refused rather
+    than guessed at: a wrong guess would put a wrong total in the filename.
+    """
     if not isinstance(text, str):
         raise ContractChangedError(
             "The CSV statement is empty", code="csv_shape_changed"
@@ -359,6 +365,13 @@ def parse_csv(text: Any, period: Period) -> list[Day]:
             raise ContractChangedError(
                 "A CSV charge changed shape", code="csv_shape_changed"
             )
+        if not match.group(1) and _pence(match):
+            raise ContractChangedError(
+                "TfL's CSV statement has a positive amount; refunds are not "
+                "supported until how TfL shows them has been seen",
+                code="csv_credit_unverified",
+                date=date,
+            )
         days.append(Day(date=date, pence=-_pence(match)))
     return days
 
@@ -366,10 +379,11 @@ def parse_csv(text: Any, period: Period) -> list[Day]:
 def check_days(page_days: list[Day], csv_days: list[Day]) -> None:
     """The page and TfL's CSV must list the same days and charges.
 
-    The page shows amounts unsigned, so a credit is compared by size.
+    Signs are compared too: ``parse_csv`` only lets charges through, so a
+    page amount shown as negative is a disagreement, not a credit.
     """
-    page = Counter((d.date, abs(d.pence)) for d in page_days)
-    csv = Counter((d.date, abs(d.pence)) for d in csv_days)
+    page = Counter((d.date, d.pence) for d in page_days)
+    csv = Counter((d.date, d.pence) for d in csv_days)
     if page != csv:
         raise ContractChangedError(
             "The Billing page and TfL's CSV statement disagree",
@@ -437,11 +451,6 @@ def sanity_warnings(period: Period, charges: list[Day]) -> list[str]:
         warnings.append(
             f"{period.month} {period.year} is not over yet, so this statement is "
             "partial and will change"
-        )
-    if any(d.pence < 0 for d in charges):
-        warnings.append(
-            "the statement includes credits (positive CSV amounts), netted off the "
-            "total; how TfL shows refunds has not been verified against the live site"
         )
     return warnings
 
