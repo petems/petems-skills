@@ -65,7 +65,9 @@ holds a GET form with two selects:
   change. The first is labelled "This month" (the current, unfinished month),
   the rest `November 2026` and so on, back about 12 months (13 months
   observed, December 2025 to December 2026). The CLI checks every label
-  matches its value.
+  matches its value. It treats a month as unfinished if it is labelled
+  "This month" or is not yet over in London, so a relabelled current month
+  is never taken as complete by `--latest`.
 
 The selected options carry `selected`; the CLI checks they match the card and
 month it asked for.

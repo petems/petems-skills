@@ -14,9 +14,11 @@ from calendar import monthrange
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
+from datetime import date, datetime
 import re
 from typing import Any
 from urllib.parse import quote, urlsplit
+from zoneinfo import ZoneInfo
 
 from skill_browser.errors import (
     ContractChangedError,
@@ -39,6 +41,7 @@ NO_HISTORY_MARKER = "No payment history exists"
 PDF_TITLE = "Payment Statement"
 CSV_HEADER = ("Date", "Daily Charge (GBP)")
 CURRENCY = "GBP"
+TIMEZONE = ZoneInfo("Europe/London")  # TfL's months are London months
 LAST_7_DAYS = "7"  # the Period select's "Last 7 days only" option
 
 _CARD_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -169,8 +172,20 @@ def parse_cards(raw: Any) -> list[Card]:
     return cards
 
 
-def parse_periods(raw: Any) -> list[Period]:
-    """The ``Period`` select's months, newest first. "Last 7 days" (``7``) is skipped."""
+def london_today() -> date:
+    return datetime.now(TIMEZONE).date()
+
+
+def parse_periods(raw: Any, today: date | None = None) -> list[Period]:
+    """The ``Period`` select's months, newest first. "Last 7 days" (``7``) is skipped.
+
+    A month is ``current`` (not over, so partial) if TfL labels it "This
+    month" *or* it is not yet over in London. The second test means a label
+    change, say to "December 2026", can never make the unfinished month
+    look complete and get picked by ``--latest``.
+    """
+    today = today or london_today()
+    this_month = (today.year, today.month)
     periods = []
     for option in _options(raw, "period"):
         value, text = option.get("value"), option.get("text")
@@ -185,14 +200,22 @@ def parse_periods(raw: Any) -> list[Period]:
             )
         month, year = MONTHS[int(match.group(1)) - 1], int(match.group(2))
         text = " ".join(text.split())
-        current = text == "This month"
-        if not current and text != f"{month} {year}":
+        labelled_current = text == "This month"
+        if not labelled_current and text != f"{month} {year}":
             raise ContractChangedError(
                 "A period option's label does not match its value",
                 code="period_shape_changed",
                 value=value,
             )
-        periods.append(Period(value=value, month=month, year=year, current=current))
+        not_over = (year, int(match.group(1))) >= this_month
+        periods.append(
+            Period(
+                value=value,
+                month=month,
+                year=year,
+                current=labelled_current or not_over,
+            )
+        )
     if not periods:
         raise ContractChangedError(
             "The Billing page lists no months", code="period_shape_changed"

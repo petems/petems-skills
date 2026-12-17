@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 from skill_browser.errors import (
     ContractChangedError,
@@ -127,6 +129,22 @@ def test_parse_periods_skips_last_7_days_and_flags_this_month():
     assert [p.value for p in periods] == ["12|2026", "11|2026", "10|2026", "12|2025"]
     assert periods[0].current and periods[0].month == "December"
     assert not any(p.current for p in periods[1:])
+
+
+def test_unfinished_month_is_current_whatever_its_label():
+    # TfL relabels "This month" as "December 2026": still partial, so
+    # --latest must skip it rather than take it as complete.
+    options = [
+        {"value": "12|2026", "text": "December 2026"},
+        {"value": "11|2026", "text": "November 2026"},
+    ]
+    periods = contract.parse_periods(options, today=date(2026, 12, 17))
+    assert [p.current for p in periods] == [True, False]
+    latest = contract.select_period(periods, month=None, year=None)
+    assert latest.value == "11|2026"
+    # Once December is over in London, the same label is a complete month.
+    after = contract.parse_periods(options, today=date(2027, 1, 1))
+    assert not any(p.current for p in after)
 
 
 def test_parse_periods_refuses_label_mismatch():

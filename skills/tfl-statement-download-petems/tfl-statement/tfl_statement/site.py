@@ -205,7 +205,9 @@ class TflAccount:
             )
         except PlaywrightError as exc:
             failure = self._browser_failure("reading the Billing page", exc)
-            if failure.code == "browser_closed":
+            if failure.code == "browser_closed" or not is_navigation_churn(exc):
+                # A crash or protocol fault is not a signed-out page: report
+                # it (with diagnostics) instead of polling into not_signed_in.
                 raise failure from None
             return None  # the execution context went away mid-navigation
         return raw if isinstance(raw, dict) else None
@@ -450,6 +452,19 @@ def read_capped(path: Path, limit: int = DEFAULT_MAX_BYTES) -> bytes:
             bytes=path.stat().st_size,
         )
     return data
+
+
+# What Patchright says when a navigation replaces the page under evaluate().
+_NAVIGATION_CHURN = (
+    "Execution context was destroyed",
+    "Cannot find context with specified id",
+    "because of a navigation",
+)
+
+
+def is_navigation_churn(exc: Exception) -> bool:
+    """An evaluate() cut short by a navigation, so polling again is right."""
+    return any(marker in str(exc) for marker in _NAVIGATION_CHURN)
 
 
 def is_aborted(exc: ApiError) -> bool:

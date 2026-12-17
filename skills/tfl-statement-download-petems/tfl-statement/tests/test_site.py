@@ -88,6 +88,19 @@ async def test_read_tells_navigation_from_a_closed_window(close_first):
         assert await account._read() is None  # mid-navigation: poll again
 
 
+class EvalCrashes:
+    async def evaluate(self, *_a, **_k):
+        raise PlaywrightError("Target crashed")
+
+
+async def test_read_reports_a_crash_instead_of_polling():
+    browser = StubBrowser(closed=False)
+    browser._page = EvalCrashes()
+    with pytest.raises(ApiError) as info:
+        await TflAccount(browser)._read()
+    assert info.value.code == "browser_error"
+
+
 def test_check_session_saved(tmp_path):
     from skill_browser.errors import NotLoggedInError
 
